@@ -43,6 +43,12 @@ def migrate_user_columns(db_engine: Engine) -> None:
         for name, definition in additions.items():
             if name not in existing:
                 connection.execute(text(f"ALTER TABLE users ADD COLUMN {name} {definition}"))
+        connection.execute(text(
+            "UPDATE users SET subscription_period_start = CURRENT_TIMESTAMP "
+            "WHERE subscription_status = 'active' "
+            "AND subscription_expires_at > CURRENT_TIMESTAMP "
+            "AND subscription_period_start IS NULL"
+        ))
 
 
 Base.metadata.create_all(bind=engine)
