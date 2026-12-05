@@ -36,9 +36,9 @@ class ScriptRequest(BaseModel):
 PLAN_QUOTAS = {
     "weekly": {"image": 10, "voice": 1, "ideas": 10, "script": 5, "video": 0, "period_days": 7},
     "creator": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
-    "monthly": {"images": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
-    "pro": {"images": 20, "voice": 2, "ideas": 20, "script": 10, "video": 5, "period_days": 30},
-    "studio": {"images": 20, "voice": 2, "ideas": 20, "script": 10, "video": 10, "period_days": 30},
+    "monthly": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
+    "pro": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 5, "period_days": 30},
+    "studio": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 10, "period_days": 30},
 }
 
 # Budget estimates only; reconcile these against provider usage and invoices.
@@ -198,7 +198,7 @@ def usage(user: User = Depends(current_user), db: Session = Depends(get_db)):
     plan, daily_limit = _access_and_limit(user)
     now = datetime.now(timezone.utc)
     if plan == "owner":
-        quotas = {"ideas": 500, "script": 500, "image": 500, "voice": 500, "video": 0}
+        quotas = {"ideas": 500, "script": 500, "images": 500, "voice": 500, "video": 0}
         start = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
         end = start + timedelta(days=1)
         used = {key: _count_action(db, user, "image" if key == "images" else key, start, end) for key in ("ideas", "script", "images", "voice")}
@@ -210,7 +210,7 @@ def usage(user: User = Depends(current_user), db: Session = Depends(get_db)):
         start, end = _period_window(user, plan, now)
         plan_quota = PLAN_QUOTAS[plan]
         used = {key: _count_action(db, user, "image" if key == "images" else key, start, end) for key in ("ideas", "script", "images", "voice", "video")}
-        quotas = {key: plan_quota[key] for key in ("ideas", "script", "images", "voice", "video")}
+        quotas = {"ideas": plan_quota["ideas"], "script": plan_quota["script"], "images": plan_quota["image"], "voice": plan_quota["voice"], "video": plan_quota["video"]}
         return {"plan": "creator" if plan == "monthly" else plan, "is_owner": False,
                 "period_start": start.isoformat(), "period_end": end.isoformat(),
                 "quotas": quotas, "used": used,
