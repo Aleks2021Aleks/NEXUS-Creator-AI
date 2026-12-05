@@ -5,7 +5,8 @@ import smtplib
 from email.message import EmailMessage
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 from pydantic import BaseModel, EmailStr, Field
@@ -103,9 +104,8 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
     return {"message": "Account created. Check your email to verify your address.", "verification_required": True}
 
 
-@router.post("/verify-email")
-def verify_email(data: VerifyEmailRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.verification_token_hash == _token_hash(data.token)).first()
+def _confirm_email(token: str, db: Session):
+    user = db.query(User).filter(User.verification_token_hash == _token_hash(token)).first()
     if not user or not user.verification_expires_at:
         raise HTTPException(status_code=400, detail="Invalid or expired verification link")
     expires = user.verification_expires_at
@@ -118,6 +118,20 @@ def verify_email(data: VerifyEmailRequest, db: Session = Depends(get_db)):
     user.verification_expires_at = None
     db.commit()
     return {"message": "Email verified. You can now sign in."}
+
+
+@router.post("/verify-email")
+def verify_email(data: VerifyEmailRequest, db: Session = Depends(get_db)):
+    return _confirm_email(data.token, db)
+
+
+@router.get("/verify-email", response_class=HTMLResponse)
+def verify_email_link(token: str = Query(min_length=32, max_length=256), db: Session = Depends(get_db)):
+    try:
+        _confirm_email(token, db)
+        return "<main><h1>Email verified</h1><p>Your NEXUS Creator AI account is confirmed. You can now sign in.</p></main>"
+    except HTTPException as exc:
+        return HTMLResponse(f"<main><h1>Verification failed</h1><p>{exc.detail}</p></main>", status_code=exc.status_code)
 
 
 @router.post("/login")
