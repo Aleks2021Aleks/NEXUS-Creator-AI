@@ -273,6 +273,13 @@ def _activate_order(db: Session, order: PaymentOrder, transfer: dict) -> None:
         account="owner", amount_micro=owner_share, description="30% owner allocation",
         user_id=user.id, payment_order_id=order.id,
     )
+    infrastructure_budget = 250_000 if canonical_plan == "weekly" else 1_000_000
+    _add_finance_entry(
+        db, source_key=f"payment:{order.id}:infra-estimate", entry_type="estimated_infrastructure_cost",
+        account="operating", amount_micro=infrastructure_budget,
+        description="Allocated infrastructure budget estimate for subscription period",
+        user_id=user.id, payment_order_id=order.id, basis="estimated",
+    )
     try:
         db.commit()
     except IntegrityError:
