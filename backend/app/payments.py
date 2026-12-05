@@ -183,6 +183,7 @@ def _activate_order(db: Session, order: PaymentOrder, transfer: dict) -> None:
         )
     )
     if already_used:
+        order.status = "duplicate"
         return
     user = db.get(User, order.user_id)
     if not user:
