@@ -50,3 +50,11 @@ button{font:inherit;cursor:pointer}.modal-backdrop{position:fixed;inset:0;z-inde
 .sidebar .side-nav,.sidebar .side-label,.sidebar .sidebar-bottom{flex-shrink:0}
 .sidebar .sidebar-bottom{margin-top:24px}
 @media(max-width:760px){.sidebar{height:auto;max-height:none;overflow:visible;scrollbar-width:none}.sidebar::-webkit-scrollbar{display:none}.sidebar .sidebar-bottom{display:none}}
+
+.account-actions{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+.account-actions>div{padding:22px;border:1px solid var(--app-line);border-radius:13px;background:#101827}
+.account-actions h3{font-size:17px;margin:12px 0 8px}
+.account-actions p{font-size:11px;line-height:1.7;color:var(--app-muted);min-height:58px}
+.danger-zone{border-color:#e56f7b55!important;background:linear-gradient(145deg,#2a1721,#151521)!important}
+.btn-danger{background:linear-gradient(110deg,#e46b78,#b83c57);color:white;border:0}
+@media(max-width:760px){.account-actions{grid-template-columns:1fr}.account-actions p{min-height:0}}
