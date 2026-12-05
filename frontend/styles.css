@@ -58,3 +58,12 @@ button{font:inherit;cursor:pointer}.modal-backdrop{position:fixed;inset:0;z-inde
 .danger-zone{border-color:#e56f7b55!important;background:linear-gradient(145deg,#2a1721,#151521)!important}
 .btn-danger{background:linear-gradient(110deg,#e46b78,#b83c57);color:white;border:0}
 @media(max-width:760px){.account-actions{grid-template-columns:1fr}.account-actions p{min-height:0}}
+
+
+/* NEXUS subscription pricing: four clear tiers and unavailable video checkout state. */
+.landing-prices{grid-template-columns:repeat(4,minmax(0,1fr))}
+.landing-prices button:disabled{opacity:.52;cursor:not-allowed;filter:saturate(.55)}
+#financePanel .stats-grid{margin:18px 0}
+#financePanel .project-row{margin-top:8px}
+@media(max-width:1100px){.landing-prices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.landing-prices{grid-template-columns:1fr}}
