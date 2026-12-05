@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.auth import router as auth_router
+from backend.app.creator import router as creator_router
 from backend.app.payments import router as payments_router, payment_monitor_loop
 from backend.app.database import Base, engine
 from backend.app import models  # noqa: F401 - registers ORM models
@@ -62,6 +63,7 @@ app = FastAPI(
 )
 app.include_router(auth_router)
 app.include_router(payments_router)
+app.include_router(creator_router)
 
 if FRONTEND_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIR), name="assets")
