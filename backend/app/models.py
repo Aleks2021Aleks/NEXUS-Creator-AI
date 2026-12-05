@@ -26,6 +26,7 @@ class User(Base):
     subscription_status: Mapped[str] = mapped_column(String(32), default="trial", nullable=False)
     subscription_plan: Mapped[str | None] = mapped_column(String(16), nullable=True)
     subscription_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    subscription_period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PaymentOrder(Base):
@@ -65,4 +66,23 @@ class CreatorProject(Base):
     title: Mapped[str] = mapped_column(String(180), nullable=False)
     project_type: Mapped[str] = mapped_column(String(32), nullable=False)
     content: Mapped[str] = mapped_column(String(20000), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class FinanceEntry(Base):
+    __tablename__ = "finance_entries"
+    __table_args__ = (
+        Index("ix_finance_entries_account_created", "account", "created_at"),
+        Index("ix_finance_entries_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    payment_order_id: Mapped[str | None] = mapped_column(ForeignKey("payment_orders.id", ondelete="SET NULL"), nullable=True)
+    source_key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    account: Mapped[str] = mapped_column(String(20), nullable=False)
+    amount_micro: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    basis: Mapped[str] = mapped_column(String(16), default="actual", nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

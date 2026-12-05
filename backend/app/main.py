@@ -34,6 +34,7 @@ def migrate_user_columns(db_engine: Engine) -> None:
         "verification_expires_at": "TIMESTAMP",
         "subscription_plan": "VARCHAR(16)",
         "subscription_expires_at": "TIMESTAMP",
+        "subscription_period_start": "TIMESTAMP",
         "display_name": "VARCHAR(80)",
         "preferred_language": "VARCHAR(16) NOT NULL DEFAULT 'English'",
         "timezone_name": "VARCHAR(64) NOT NULL DEFAULT 'Europe/Kyiv'",
@@ -42,6 +43,12 @@ def migrate_user_columns(db_engine: Engine) -> None:
         for name, definition in additions.items():
             if name not in existing:
                 connection.execute(text(f"ALTER TABLE users ADD COLUMN {name} {definition}"))
+        connection.execute(text(
+            "UPDATE users SET subscription_period_start = CURRENT_TIMESTAMP "
+            "WHERE subscription_status = 'active' "
+            "AND subscription_expires_at > CURRENT_TIMESTAMP "
+            "AND subscription_period_start IS NULL"
+        ))
 
 
 Base.metadata.create_all(bind=engine)
@@ -88,7 +95,8 @@ def public_config():
         "trial_days": settings.trial_days,
         "weekly_price_usd": settings.weekly_price_usd,
         "monthly_price_usd": settings.monthly_price_usd,
-        "yearly_price_usd": settings.yearly_price_usd,
+        "pro_price_usd": settings.pro_price_usd,
+        "studio_price_usd": settings.studio_price_usd,
         "currency": "USD",
         "contact_email": settings.contact_email,
         "crypto_payment": {

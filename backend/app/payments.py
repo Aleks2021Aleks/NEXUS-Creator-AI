@@ -9,14 +9,14 @@ from decimal import Decimal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.auth import current_user
 from backend.app.database import get_db
-from backend.app.models import PaymentOrder, User
+from backend.app.models import FinanceEntry, PaymentOrder, User
 from backend.app.settings import settings
 
 router = APIRouter(prefix="/api/v1/payments", tags=["payments"])
@@ -31,6 +31,13 @@ TONCENTER_V3 = "https://toncenter.com/api/v3/jetton/transfers"
 
 class CreateOrderRequest(BaseModel):
     plan: str
+
+
+class RecordExpenseRequest(BaseModel):
+    category: str = Field(pattern="^(openai|video|railway|storage|other)$")
+    amount_usdt: Decimal = Field(gt=0, max_digits=12, decimal_places=6)
+    description: str = Field(min_length=3, max_length=255)
+    reference: str = Field(min_length=3, max_length=100)
 
 
 def _raw_address(value: str) -> str:
@@ -60,14 +67,62 @@ def _micros_to_usdt(amount: int) -> str:
     return f"{Decimal(amount) / Decimal(10 ** USDT_DECIMALS):.6f}"
 
 
+def _split_revenue(amount_micro: int) -> tuple[int, int]:
+    if amount_micro <= 0:
+        raise ValueError("Revenue must be positive")
+    operating = amount_micro * 70 // 100
+    return operating, amount_micro - operating
+
+
 def _plan_details(plan: str) -> tuple[int, int, str]:
     if plan == "weekly":
-        return settings.weekly_price_usd, 7, "7 Days"
+        return settings.weekly_price_usd, 7, "Starter · 7 days"
+    if plan == "creator":
+        return settings.monthly_price_usd, 30, "Creator · 30 days"
     if plan == "monthly":
-        return settings.monthly_price_usd, 30, "Monthly"
+        return settings.monthly_price_usd, 30, "Legacy Monthly · 30 days"
+    if plan == "pro":
+        return settings.pro_price_usd, 30, "Pro · 30 days"
+    if plan == "studio":
+        return settings.studio_price_usd, 30, "Studio · 30 days"
     if plan == "yearly":
-        return settings.yearly_price_usd, 365, "Yearly"
+        return settings.yearly_price_usd, 365, "Legacy Yearly"
     raise HTTPException(status_code=422, detail="Unknown subscription plan")
+
+
+# AI video generation is not connected to the production backend yet.
+# Never accept payment for video entitlements until the provider and endpoint are live.
+VIDEO_GENERATION_AVAILABLE = False
+
+
+def _add_finance_entry(
+    db: Session,
+    *,
+    source_key: str,
+    entry_type: str,
+    account: str,
+    amount_micro: int,
+    description: str,
+    user_id: int | None = None,
+    payment_order_id: str | None = None,
+    basis: str = "actual",
+) -> None:
+    if amount_micro <= 0:
+        return
+    exists = db.scalar(select(FinanceEntry.id).where(FinanceEntry.source_key == source_key))
+    if exists:
+        return
+    db.add(FinanceEntry(
+        source_key=source_key,
+        entry_type=entry_type,
+        account=account,
+        amount_micro=amount_micro,
+        basis=basis,
+        description=description[:255],
+        user_id=user_id,
+        payment_order_id=payment_order_id,
+        created_at=datetime.now(timezone.utc),
+    ))
 
 
 def _api_headers() -> dict[str, str]:
@@ -196,15 +251,50 @@ def _activate_order(db: Session, order: PaymentOrder, transfer: dict) -> None:
     current_end = user.subscription_expires_at
     if current_end and current_end.tzinfo is None:
         current_end = current_end.replace(tzinfo=timezone.utc)
-    base = current_end if current_end and current_end > now else now
-    days = {"weekly": 7, "monthly": 30, "yearly": 365}[order.plan]
+    was_active = bool(current_end and current_end > now and user.subscription_status == "active")
+    base = current_end if was_active else now
+    canonical_plan = order.plan
+    _, days, _ = _plan_details(canonical_plan)
+    old_plan = user.subscription_plan
+    period_anchor = user.subscription_period_start
+    if period_anchor and period_anchor.tzinfo is None:
+        period_anchor = period_anchor.replace(tzinfo=timezone.utc)
+    if not was_active or old_plan != canonical_plan or not period_anchor:
+        period_anchor = now
 
     order.status = "paid"
+    order.plan = canonical_plan
     order.transaction_hash = transfer["transaction_hash"]
     order.paid_at = datetime.fromtimestamp(transfer["transaction_now"], timezone.utc)
     user.subscription_status = "active"
-    user.subscription_plan = order.plan
+    user.subscription_plan = canonical_plan
+    user.subscription_period_start = period_anchor
     user.subscription_expires_at = base + timedelta(days=days)
+
+    gross = int(order.amount_micro)
+    operating, owner_share = _split_revenue(gross)
+    _add_finance_entry(
+        db, source_key=f"payment:{order.id}:received", entry_type="payment_received",
+        account="gross", amount_micro=gross, description=f"USDT TON payment for {canonical_plan}",
+        user_id=user.id, payment_order_id=order.id,
+    )
+    _add_finance_entry(
+        db, source_key=f"payment:{order.id}:operating", entry_type="operating_allocation",
+        account="operating", amount_micro=operating, description="70% operating allocation",
+        user_id=user.id, payment_order_id=order.id,
+    )
+    _add_finance_entry(
+        db, source_key=f"payment:{order.id}:owner", entry_type="owner_allocation",
+        account="owner", amount_micro=owner_share, description="30% owner allocation",
+        user_id=user.id, payment_order_id=order.id,
+    )
+    infrastructure_budget = 250_000 if canonical_plan == "weekly" else 1_000_000
+    _add_finance_entry(
+        db, source_key=f"payment:{order.id}:infra-estimate", entry_type="estimated_infrastructure_cost",
+        account="operating", amount_micro=infrastructure_budget,
+        description="Allocated infrastructure budget estimate for subscription period",
+        user_id=user.id, payment_order_id=order.id, basis="estimated",
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -223,7 +313,12 @@ def create_order(
     if not settings.ton_receiver_address:
         raise HTTPException(status_code=503, detail="Crypto payments are not configured")
 
-    base_price, days, label = _plan_details(data.plan)
+    if data.plan == "yearly":
+        raise HTTPException(status_code=410, detail="The legacy yearly plan is no longer available for new purchases.")
+    canonical_plan = "creator" if data.plan == "monthly" else data.plan
+    if canonical_plan in {"creator", "pro", "studio"} and not VIDEO_GENERATION_AVAILABLE:
+        raise HTTPException(status_code=503, detail="AI video plans are not available yet. The video generation provider is not connected to production.")
+    base_price, days, label = _plan_details(canonical_plan)
     base_micro = base_price * (10 ** USDT_DECIMALS)
     now = datetime.now(timezone.utc)
     # A tiny unique micro-USDT suffix identifies each order without requiring a memo.
@@ -247,7 +342,7 @@ def create_order(
     order = PaymentOrder(
         id=str(uuid.uuid4()),
         user_id=user.id,
-        plan=data.plan,
+        plan=canonical_plan,
         amount_micro=amount_micro,
         status="pending",
         created_at=now,
@@ -340,4 +435,89 @@ def get_order_status(
         "transaction_hash": order.transaction_hash,
         "paid_at": order.paid_at.isoformat() if order.paid_at else None,
         "expires_at": order.expires_at.isoformat(),
+    }
+
+
+@router.get("/finance-summary")
+def finance_summary(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not (settings.owner_email and user.email_verified and user.email.lower() == settings.owner_email.lower()):
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    entries = list(db.scalars(select(FinanceEntry).order_by(FinanceEntry.created_at.desc()).limit(100)))
+    totals = {
+        "gross_revenue": 0,
+        "operating_allocated": 0,
+        "owner_allocated": 0,
+        "estimated_costs": 0,
+        "actual_costs": 0,
+    }
+    for entry in db.scalars(select(FinanceEntry)):
+        if entry.entry_type == "payment_received":
+            totals["gross_revenue"] += entry.amount_micro
+        elif entry.entry_type == "operating_allocation":
+            totals["operating_allocated"] += entry.amount_micro
+        elif entry.entry_type == "owner_allocation":
+            totals["owner_allocated"] += entry.amount_micro
+        elif entry.entry_type in {"estimated_ai_cost", "estimated_infrastructure_cost"}:
+            totals["estimated_costs"] += entry.amount_micro
+        elif entry.entry_type in {"actual_ai_cost", "actual_infrastructure_cost", "refund"}:
+            totals["actual_costs"] += entry.amount_micro
+
+    operating_balance = totals["operating_allocated"] - totals["estimated_costs"] - totals["actual_costs"]
+    def dollars(value: int) -> str:
+        return f"{Decimal(value) / Decimal(10 ** USDT_DECIMALS):.6f}"
+
+    return {
+        **{key: dollars(value) for key, value in totals.items()},
+        "operating_balance_estimated": dollars(operating_balance),
+        "video_generation_available": VIDEO_GENERATION_AVAILABLE,
+        "entries": [{
+            "id": item.id,
+            "type": item.entry_type,
+            "account": item.account,
+            "amount_usdt": dollars(item.amount_micro),
+            "basis": item.basis,
+            "description": item.description,
+            "created_at": item.created_at.isoformat(),
+        } for item in entries],
+    }
+
+
+@router.post("/finance-expenses", status_code=201)
+def record_finance_expense(
+    data: RecordExpenseRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if not (settings.owner_email and user.email_verified and user.email.lower() == settings.owner_email.lower()):
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    source_key = f"manual-expense:{data.reference.strip()}"
+    existing = db.scalar(select(FinanceEntry.id).where(FinanceEntry.source_key == source_key))
+    if existing:
+        raise HTTPException(status_code=409, detail="This expense reference has already been recorded")
+
+    amount_micro = int((data.amount_usdt * Decimal(10 ** USDT_DECIMALS)).quantize(Decimal("1")))
+    if amount_micro <= 0:
+        raise HTTPException(status_code=422, detail="Expense amount is too small")
+
+    entry_type = "actual_ai_cost" if data.category in {"openai", "video"} else "actual_infrastructure_cost"
+    entry = FinanceEntry(
+        source_key=source_key,
+        entry_type=entry_type,
+        account="operating",
+        amount_micro=amount_micro,
+        basis="actual",
+        description=f"{data.category.upper()}: {data.description.strip()}",
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return {
+        "id": entry.id,
+        "amount_usdt": _micros_to_usdt(entry.amount_micro),
+        "entry_type": entry.entry_type,
+        "description": entry.description,
+        "reference": data.reference.strip(),
     }
