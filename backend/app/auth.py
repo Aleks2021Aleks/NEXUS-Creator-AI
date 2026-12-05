@@ -53,9 +53,9 @@ def _send_verification_email(email: str, token: str) -> None:
         "to": [email],
         "subject": "Verify your NEXUS Creator AI email",
         "text": (
-            "Welcome to NEXUS Creator AI!\\n\\n"
-            "Confirm your email using this link (valid for 30 minutes):\\n"
-            f"{link}\\n\\n"
+            "Welcome to NEXUS Creator AI!\n\n"
+            "Confirm your email using this link (valid for 30 minutes):\n"
+            f"{link}\n\n"
             "If you did not create this account, ignore this message."
         ),
     }
