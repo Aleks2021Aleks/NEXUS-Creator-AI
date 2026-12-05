@@ -40,6 +40,12 @@ class ResendVerificationRequest(BaseModel):
     email: EmailStr
 
 
+class ProfileUpdateRequest(BaseModel):
+    display_name: str = Field(default="", max_length=80)
+    preferred_language: str = Field(default="English", min_length=2, max_length=16)
+    timezone_name: str = Field(default="Europe/Kyiv", min_length=2, max_length=64)
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -183,6 +189,29 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
     if not user.email_verified:
         raise HTTPException(status_code=403, detail="Verify your email before signing in")
     return {"access_token": make_token(user), "token_type": "bearer"}
+
+
+@router.get("/profile")
+def get_profile(user: User = Depends(current_user)):
+    return {
+        "id": user.id,
+        "email": user.email,
+        "display_name": user.display_name or "",
+        "preferred_language": user.preferred_language or "English",
+        "timezone_name": user.timezone_name or "Europe/Kyiv",
+        "email_verified": user.email_verified,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+    }
+
+
+@router.patch("/profile")
+def update_profile(data: ProfileUpdateRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    user.display_name = data.display_name.strip() or None
+    user.preferred_language = data.preferred_language
+    user.timezone_name = data.timezone_name
+    db.commit()
+    db.refresh(user)
+    return get_profile(user)
 
 
 @router.get("/me")
