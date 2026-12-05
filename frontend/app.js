@@ -1,3 +1,12 @@
+const contactEmailLink = document.getElementById("contactEmail");
+fetch("/api/v1/config").then(response => response.ok ? response.json() : null).then(config => {
+  if (config && config.contact_email && contactEmailLink) {
+    contactEmailLink.href = `mailto:${config.contact_email}`;
+    contactEmailLink.textContent = config.contact_email;
+    contactEmailLink.setAttribute("aria-label", `Email NEXUS support at ${config.contact_email}`);
+  }
+}).catch(() => {});
+
 const yearNode = document.getElementById("year");
 if (yearNode) yearNode.textContent = new Date().getFullYear();
 
