@@ -1,4 +1,6 @@
 from pathlib import Path
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
@@ -41,10 +43,22 @@ def migrate_user_columns(db_engine: Engine) -> None:
 Base.metadata.create_all(bind=engine)
 migrate_user_columns(engine)
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    monitor = asyncio.create_task(payment_monitor_loop())
+    try:
+        yield
+    finally:
+        monitor.cancel()
+        with suppress(asyncio.CancelledError):
+            await monitor
+
+
 app = FastAPI(
     title=settings.app_name,
     version="0.3.0",
     description="AI-assisted short-form video creation platform.",
+    lifespan=lifespan,
 )
 app.include_router(auth_router)
 app.include_router(payments_router)
