@@ -39,7 +39,7 @@ function showApp(){landing.classList.add("hidden");app.classList.remove("hidden"
 async function enterApp(){
  try{
   const [profile,usage]=await Promise.all([api("/api/v1/auth/profile"),api("/api/v1/creator/usage")]);
-  state.profile=profile;state.usage=usage;showApp();renderIdentity();renderUsage();navigate("overview");
+  state.profile=profile;state.usage=usage;showApp();renderIdentity();renderUsage();const initialPage=location.hash.replace(/^#\\/?/,"")||"overview";navigate(initialPage,false);
  }catch(err){localStorage.removeItem("nexus_access_token");app.classList.add("hidden");landing.classList.remove("hidden");showAuth("login");$("authMessage").textContent=err.message;}
 }
 function renderIdentity(){
@@ -47,13 +47,15 @@ function renderIdentity(){
  $("sideName").textContent=name;$("sideEmail").textContent=p.email||"";$("sideAvatar").textContent=name.slice(0,1).toUpperCase();$("headerProfile").textContent=name.slice(0,1).toUpperCase();$("footerAccount").textContent=p.email||"";
 }
 function renderUsage(){const u=state.usage||{};$("usageCounter").textContent="AI generations "+(u.used_today??"—")+"/"+(u.daily_limit??"—");}
-function navigate(page){
- state.page=page;document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
+function navigate(page,updateUrl=true){
+ state.page=page;
+ if(updateUrl && location.hash!=="#/"+page) history.pushState({page},"","#/"+page);document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
  const titles={overview:"Overview",ideas:"Idea & Trend Lab",scripts:"Script Studio",images:"Image Studio",voice:"Voiceover Studio",video:"Video Editor",projects:"My Projects",profile:"My Profile",settings:"Settings",billing:"Subscription"};
  $("pageTitle").textContent=titles[page]||"Workspace";$("pageEyebrow").textContent="NEXUS CREATOR AI / "+page.toUpperCase().replaceAll("-"," ");
  renderPage(page);window.scrollTo({top:0,behavior:"smooth"});
 }
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
+window.addEventListener("popstate",()=>{const page=location.hash.replace(/^#\\/?/,"")||"overview";if(localStorage.getItem("nexus_access_token")&&app&&!app.classList.contains("hidden"))navigate(page,false);});
 $("headerProfile").onclick=()=>navigate("profile");
 function field(label,id,placeholder="",value="",type="text"){return '<label>'+label+'<input id="'+id+'" type="'+type+'" placeholder="'+placeholder+'" value="'+escapeHtml(value)+'"></label>';}
 function selectField(label,id,options,value){return '<label>'+label+'<select id="'+id+'">'+options.map(o=>'<option '+(o===value?"selected":"")+'>'+escapeHtml(o)+'</option>').join("")+'</select></label>';}
