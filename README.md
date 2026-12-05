@@ -32,9 +32,25 @@ The platform owner has permanent complimentary access. Owner access must be gran
 - AI integrations: provider adapters configured through environment variables
 - Deployment: Docker-compatible hosting
 
-## Development status
+## MVP implementation status
 
-This repository is the starting point for the MVP. Integrations that require external credentials (AI generation, payments, storage, and social publishing) must be configured and verified before they are represented as live features.
+Implemented in the repository:
+- Responsive public website and authenticated Creator workspace.
+- Email/password registration, email verification, and login.
+- Three-day trial and server-side owner allowlist.
+- TON Mainnet USDT checkout with per-order exact amounts, transaction validation, duplicate protection, subscription activation, and background reconciliation.
+- AI generation endpoints for five video ideas and production-ready short-form scripts, with daily usage limits.
+
+Still required before public launch:
+- Configure SMTP credentials for verification emails.
+- Configure `OWNER_EMAIL` and a strong `SECRET_KEY` in Railway.
+- Configure `TONCENTER_API_KEY` for reliable blockchain API access.
+- Configure `OPENAI_API_KEY` and review AI API usage/billing.
+- Provision persistent PostgreSQL storage and deploy the service.
+- Run end-to-end tests using a small real USDT payment.
+- Add trend-data integrations, image generation, voiceover, FFmpeg rendering, MP4 storage, and social publishing.
+
+Do not advertise AI video rendering, live trend metrics, or direct social publishing as available until those integrations are implemented and tested.
 
 ## Local development
 
