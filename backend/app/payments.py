@@ -67,6 +67,13 @@ def _micros_to_usdt(amount: int) -> str:
     return f"{Decimal(amount) / Decimal(10 ** USDT_DECIMALS):.6f}"
 
 
+def _split_revenue(amount_micro: int) -> tuple[int, int]:
+    if amount_micro <= 0:
+        raise ValueError("Revenue must be positive")
+    operating = amount_micro * 70 // 100
+    return operating, amount_micro - operating
+
+
 def _plan_details(plan: str) -> tuple[int, int, str]:
     if plan == "weekly":
         return settings.weekly_price_usd, 7, "Starter · 7 days"
@@ -263,8 +270,7 @@ def _activate_order(db: Session, order: PaymentOrder, transfer: dict) -> None:
     user.subscription_expires_at = base + timedelta(days=days)
 
     gross = int(order.amount_micro)
-    operating = gross * 70 // 100
-    owner_share = gross - operating
+    operating, owner_share = _split_revenue(gross)
     _add_finance_entry(
         db, source_key=f"payment:{order.id}:received", entry_type="payment_received",
         account="gross", amount_micro=gross, description=f"USDT TON payment for {canonical_plan}",
