@@ -86,6 +86,7 @@ def public_config():
         "monthly_price_usd": settings.monthly_price_usd,
         "yearly_price_usd": settings.yearly_price_usd,
         "currency": "USD",
+        "contact_email": settings.contact_email,
         "crypto_payment": {
             "network": settings.ton_payment_network,
             "currency": "USDT",
