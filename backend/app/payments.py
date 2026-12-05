@@ -216,6 +216,41 @@ def create_order(
     }
 
 
+
+@router.get("/current-order")
+def get_current_order(
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    order = db.scalar(
+        select(PaymentOrder)
+        .where(PaymentOrder.user_id == user.id, PaymentOrder.status == "pending")
+        .order_by(PaymentOrder.created_at.desc())
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="No pending payment order")
+    now = datetime.now(timezone.utc)
+    expires = order.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    transfer = _scan_for_payment(order)
+    if transfer and transfer["transaction_now"] <= int(expires.timestamp()):
+        _activate_order(db, order, transfer)
+        db.refresh(order)
+    elif now > expires:
+        order.status = "expired"
+        db.commit()
+    return {
+        "order_id": order.id,
+        "plan": order.plan,
+        "plan_name": "Monthly" if order.plan == "monthly" else "Yearly",
+        "amount_usdt": _micros_to_usdt(order.amount_micro),
+        "receiver_address": settings.ton_receiver_address,
+        "expires_at": order.expires_at.isoformat(),
+        "status": order.status,
+        "transaction_hash": order.transaction_hash,
+    }
+
 @router.get("/orders/{order_id}")
 def get_order_status(
     order_id: str,
