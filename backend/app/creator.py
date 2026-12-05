@@ -1,4 +1,5 @@
 from datetime import datetime, time, timezone
+import base64
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.auth import current_user
 from backend.app.database import get_db
-from backend.app.models import UsageEvent, User
+from backend.app.models import CreatorProject, UsageEvent, User
 from backend.app.settings import settings
 
 router = APIRouter(prefix="/api/v1/creator", tags=["creator workspace"])
@@ -169,3 +170,93 @@ def generate_script(
         prompt,
     )
     return {"result": result, "platform": data.platform, "duration_seconds": data.duration_seconds, "plan": plan}
+
+
+class ImageRequest(BaseModel):
+    prompt: str = Field(min_length=8, max_length=1500)
+    style: str = Field(default="cinematic", max_length=80)
+
+
+class VoiceRequest(BaseModel):
+    text: str = Field(min_length=5, max_length=4000)
+    voice: str = Field(default="alloy", pattern="^(alloy|ash|coral|echo|fable|onyx|nova|sage|shimmer)$")
+
+
+class ProjectSaveRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    project_type: str = Field(min_length=2, max_length=32)
+    content: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/image")
+def generate_image(data: ImageRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    plan, limit = _access_and_limit(user)
+    if not settings.openai_api_key:
+        raise HTTPException(status_code=503, detail="Image generation is not configured. Add an OpenAI API key.")
+    _reserve_usage(db, user, "image", limit)
+    try:
+        response = httpx.post(
+            "https://api.openai.com/v1/images/generations",
+            headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+            json={"model": "gpt-image-1", "prompt": f"{data.prompt}. Art direction: {data.style}. Vertical social media composition, no watermarks, no embedded text unless requested.", "size": "1024x1536", "quality": "medium"},
+            timeout=120.0,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        encoded = payload["data"][0].get("b64_json")
+        if not encoded:
+            raise ValueError("No image returned")
+        return {"image_data_url": "data:image/png;base64," + encoded, "plan": plan}
+    except httpx.HTTPStatusError as exc:
+        detail = "Image provider rejected the request. Check OpenAI API access and billing."
+        if exc.response.status_code == 429:
+            detail = "Image generation rate or balance limit reached. Try again later."
+        raise HTTPException(status_code=502, detail=detail) from exc
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+        raise HTTPException(status_code=502, detail="Could not generate image right now. Please retry.") from exc
+
+
+@router.post("/voice")
+def generate_voice(data: VoiceRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    plan, limit = _access_and_limit(user)
+    if not settings.openai_api_key:
+        raise HTTPException(status_code=503, detail="Voice generation is not configured. Add an OpenAI API key.")
+    _reserve_usage(db, user, "voice", limit)
+    try:
+        response = httpx.post(
+            "https://api.openai.com/v1/audio/speech",
+            headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+            json={"model": "gpt-4o-mini-tts", "voice": data.voice, "input": data.text, "response_format": "mp3"},
+            timeout=120.0,
+        )
+        response.raise_for_status()
+        return {"audio_base64": base64.b64encode(response.content).decode("ascii"), "mime_type": "audio/mpeg", "plan": plan}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail="Voice provider rejected the request. Check OpenAI API access and billing.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not generate voiceover right now. Please retry.") from exc
+
+
+@router.get("/projects")
+def list_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    projects = db.scalars(select(CreatorProject).where(CreatorProject.user_id == user.id).order_by(CreatorProject.created_at.desc()).limit(100)).all()
+    return {"projects": [{"id": p.id, "title": p.title, "project_type": p.project_type, "content": p.content, "created_at": p.created_at.isoformat()} for p in projects]}
+
+
+@router.post("/projects", status_code=201)
+def save_project(data: ProjectSaveRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project = CreatorProject(user_id=user.id, title=data.title, project_type=data.project_type, content=data.content)
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return {"id": project.id, "title": project.title, "project_type": project.project_type, "created_at": project.created_at.isoformat()}
+
+
+@router.delete("/projects/{project_id}")
+def delete_project(project_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project = db.scalar(select(CreatorProject).where(CreatorProject.id == project_id, CreatorProject.user_id == user.id))
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db.delete(project)
+    db.commit()
+    return {"deleted": True}
