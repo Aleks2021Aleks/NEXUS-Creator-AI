@@ -89,7 +89,8 @@ def public_config():
         "trial_days": settings.trial_days,
         "weekly_price_usd": settings.weekly_price_usd,
         "monthly_price_usd": settings.monthly_price_usd,
-        "yearly_price_usd": settings.yearly_price_usd,
+        "pro_price_usd": settings.pro_price_usd,
+        "studio_price_usd": settings.studio_price_usd,
         "currency": "USD",
         "contact_email": settings.contact_email,
         "crypto_payment": {
