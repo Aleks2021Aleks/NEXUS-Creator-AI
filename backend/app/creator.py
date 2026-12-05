@@ -216,7 +216,7 @@ def generate_image(data: ImageRequest, user: User = Depends(current_user), db: S
         response = httpx.post(
             "https://api.openai.com/v1/images/generations",
             headers={"Authorization": f"Bearer {settings.openai_api_key}"},
-            json={"model": "gpt-image-1", "prompt": f"{data.prompt}. Art direction: {data.style}. Vertical social media composition, no watermarks, no embedded text unless requested.", "size": "1024x1536", "quality": "medium"},
+            json={"model": "gpt-image-2.5-flare", "prompt": f"{data.prompt}. Art direction: {data.style}. Vertical social media composition, no watermarks, no embedded text unless requested.", "size": "1024x1536", "quality": "medium"},
             timeout=120.0,
         )
         response.raise_for_status()
