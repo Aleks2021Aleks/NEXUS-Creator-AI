@@ -290,7 +290,7 @@ def get_current_order(
     if transfer and transfer["transaction_now"] <= int(expires.timestamp()):
         _activate_order(db, order, transfer)
         db.refresh(order)
-    elif now > expires:
+    elif now > expires + timedelta(minutes=INDEXER_GRACE_MINUTES):
         order.status = "expired"
         db.commit()
     return {
@@ -325,7 +325,7 @@ def get_order_status(
         if transfer and transfer["transaction_now"] <= int(expires.timestamp()):
             _activate_order(db, order, transfer)
             db.refresh(order)
-        elif now > expires:
+        elif now > expires + timedelta(minutes=INDEXER_GRACE_MINUTES):
             order.status = "expired"
             db.commit()
 
