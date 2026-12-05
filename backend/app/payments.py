@@ -24,7 +24,7 @@ router = APIRouter(prefix="/api/v1/payments", tags=["payments"])
 # Official Tether USDt Jetton master on TON Mainnet.
 USDT_TON_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
 USDT_DECIMALS = 6
-ORDER_TTL_MINUTES = 30
+ORDER_TTL_MINUTES = 30\nINDEXER_GRACE_MINUTES = 30
 TONCENTER_V3 = "https://toncenter.com/api/v3/jetton/transfers"
 
 
@@ -148,7 +148,7 @@ def _process_pending_payments() -> None:
         for order in pending:
             match = _find_matching_transfer(order, transfers)
             if not match:
-                if datetime.now(timezone.utc) > (order.expires_at.replace(tzinfo=timezone.utc) if order.expires_at.tzinfo is None else order.expires_at):
+                if datetime.now(timezone.utc) > (order.expires_at.replace(tzinfo=timezone.utc) if order.expires_at.tzinfo is None else order.expires_at) + timedelta(minutes=INDEXER_GRACE_MINUTES):
                     order.status = "expired"
                 continue
             expires = order.expires_at
