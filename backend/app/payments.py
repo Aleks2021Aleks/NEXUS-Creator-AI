@@ -61,6 +61,8 @@ def _micros_to_usdt(amount: int) -> str:
 
 
 def _plan_details(plan: str) -> tuple[int, int, str]:
+    if plan == "weekly":
+        return settings.weekly_price_usd, 7, "7 Days"
     if plan == "monthly":
         return settings.monthly_price_usd, 30, "Monthly"
     if plan == "yearly":
@@ -195,7 +197,7 @@ def _activate_order(db: Session, order: PaymentOrder, transfer: dict) -> None:
     if current_end and current_end.tzinfo is None:
         current_end = current_end.replace(tzinfo=timezone.utc)
     base = current_end if current_end and current_end > now else now
-    days = 30 if order.plan == "monthly" else 365
+    days = {"weekly": 7, "monthly": 30, "yearly": 365}[order.plan]
 
     order.status = "paid"
     order.transaction_hash = transfer["transaction_hash"]
@@ -297,7 +299,7 @@ def get_current_order(
     return {
         "order_id": order.id,
         "plan": order.plan,
-        "plan_name": "Monthly" if order.plan == "monthly" else "Yearly",
+        "plan_name": {"weekly": "7 Days", "monthly": "Monthly", "yearly": "Yearly"}[order.plan],
         "amount_usdt": _micros_to_usdt(order.amount_micro),
         "receiver_address": settings.ton_receiver_address,
         "expires_at": order.expires_at.isoformat(),
