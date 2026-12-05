@@ -13,7 +13,7 @@
     <header class="topbar">
       <a class="brand" href="/"><span class="brand-mark">N</span><span>NEXUS <b>CREATOR AI</b></span></a>
       <nav><a href="#workflow">How it works</a><a href="#features">Features</a><a href="#pricing">Pricing</a></nav>
-      <a class="button button-small button-ghost" href="#pricing">Get started <span>↗</span></a>
+      <button class="button button-small button-ghost" id="headerAccount">Sign in <span>↗</span></button>
     </header>
 
     <main>
@@ -87,6 +87,47 @@
         </form>
         <p class="form-message" id="authMessage" role="status"></p>
         <button class="switch-auth" id="switchAuth" type="button">Already have an account? Sign in</button>
+      </section>
+    </div>
+    <div class="modal-backdrop workspace-backdrop" id="workspaceModal" aria-hidden="true">
+      <section class="workspace-shell" role="dialog" aria-modal="true" aria-labelledby="workspaceTitle">
+        <header class="workspace-top">
+          <div><div class="eyebrow">NEXUS CREATOR AI</div><h2 id="workspaceTitle">Creator workspace</h2><p id="workspaceAccount">Loading your account…</p></div>
+          <div class="workspace-actions"><span id="usageCounter">AI generations: —</span><button class="button button-ghost" id="logoutButton">Sign out</button><button class="modal-close" data-close="workspaceModal" aria-label="Close">×</button></div>
+        </header>
+        <div class="workspace-grid">
+          <section class="workspace-card">
+            <div class="eyebrow">01 · IDEA LAB</div><h3>Find your next video idea</h3>
+            <form id="ideasForm">
+              <label>Your niche<input id="ideaNiche" required minlength="2" maxlength="120" placeholder="e.g. AI tools, personal finance, fitness"></label>
+              <div class="workspace-fields">
+                <label>Platform<select id="ideaPlatform"><option>TikTok</option><option>YouTube Shorts</option><option>Both</option></select></label>
+                <label>Language<select id="ideaLanguage"><option>English</option><option>Ukrainian</option><option>Spanish</option><option>German</option></select></label>
+              </div>
+              <label>Audience<input id="ideaAudience" value="general audience"></label>
+              <label>Target country<input id="ideaCountry" value="United States"></label>
+              <button class="button button-primary full" type="submit" id="ideasSubmit">Generate 5 ideas →</button>
+            </form>
+            <div class="workspace-result" id="ideasResult" aria-live="polite">Your five tailored ideas will appear here.</div>
+          </section>
+          <section class="workspace-card">
+            <div class="eyebrow">02 · SCRIPT STUDIO</div><h3>Turn an idea into a script</h3>
+            <form id="scriptForm">
+              <label>Video idea<textarea id="scriptIdea" required minlength="8" maxlength="1500" rows="4" placeholder="Paste an idea or describe the video you want to make…"></textarea></label>
+              <div class="workspace-fields">
+                <label>Platform<select id="scriptPlatform"><option>TikTok</option><option>YouTube Shorts</option><option>Both</option></select></label>
+                <label>Language<select id="scriptLanguage"><option>English</option><option>Ukrainian</option><option>Spanish</option><option>German</option></select></label>
+              </div>
+              <div class="workspace-fields">
+                <label>Duration<select id="scriptDuration"><option value="25">25 seconds</option><option value="35" selected>35 seconds</option><option value="45">45 seconds</option><option value="60">60 seconds</option><option value="90">90 seconds</option></select></label>
+                <label>Tone<select id="scriptTone"><option>energetic and clear</option><option>educational and engaging</option><option>cinematic storytelling</option><option>funny and surprising</option></select></label>
+              </div>
+              <button class="button button-primary full" type="submit" id="scriptSubmit">Create video script →</button>
+            </form>
+            <div class="workspace-result" id="scriptResult" aria-live="polite">Your production-ready script will appear here.</div>
+          </section>
+        </div>
+        <p class="workspace-disclaimer">AI ideas are creative suggestions, not verified live trend data. Always review generated content before publishing.</p>
       </section>
     </div>
     <div class="modal-backdrop" id="paymentModal" aria-hidden="true">
