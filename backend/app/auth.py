@@ -36,6 +36,10 @@ class VerifyEmailRequest(BaseModel):
     token: str = Field(min_length=32, max_length=256)
 
 
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -126,6 +130,21 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
     return {"message": "Account created. Check your email to verify your address.", "verification_required": True}
 
 
+
+@router.post("/resend-verification")
+def resend_verification(data: ResendVerificationRequest, db: Session = Depends(get_db)):
+    email = data.email.lower().strip()
+    user = db.query(User).filter(User.email == email).first()
+    # Return the same response whether or not the account exists.
+    if user and not user.email_verified:
+        raw_token = secrets.token_urlsafe(32)
+        user.verification_token_hash = _token_hash(raw_token)
+        user.verification_expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+        db.commit()
+        _send_verification_email(email, raw_token)
+    return {"message": "If the account exists and is not verified, a new confirmation link has been sent."}
+
+
 def _confirm_email(token: str, db: Session):
     user = db.query(User).filter(User.verification_token_hash == _token_hash(token)).first()
     if not user or not user.verification_expires_at:
@@ -153,7 +172,7 @@ def verify_email_link(token: str = Query(min_length=32, max_length=256), db: Ses
         _confirm_email(token, db)
         return "<main><h1>Email verified</h1><p>Your NEXUS Creator AI account is confirmed. You can now sign in.</p></main>"
     except HTTPException as exc:
-        return HTMLResponse(f"<main><h1>Verification failed</h1><p>{exc.detail}</p></main>", status_code=exc.status_code)
+        return HTMLResponse(f"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>NEXUS Creator AI</title></head><body style="font-family:Arial,sans-serif;max-width:520px;margin:12vh auto;padding:24px;color:#e8edf7;background:#101522"><h1>Verification failed</h1><p>{exc.detail}</p><p>Request a fresh confirmation email:</p><form id="resend"><input name="email" type="email" required placeholder="Your email address" style="box-sizing:border-box;width:100%;padding:12px;margin:8px 0"><button style="padding:12px 18px">Send new link</button></form><p id="result"></p><script>document.getElementById('resend').addEventListener('submit',async e=>{{e.preventDefault();const email=new FormData(e.target).get('email');const r=await fetch('/api/v1/auth/resend-verification',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{email}})}});document.getElementById('result').textContent=r.ok?'If the account exists and is not verified, a new confirmation link has been sent. Check your inbox.':'Could not send the email. Please try again later.';}});</script></body></html>""", status_code=exc.status_code)
 
 
 @router.post("/login")
