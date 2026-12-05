@@ -83,6 +83,7 @@ def home():
 def public_config():
     return {
         "trial_days": settings.trial_days,
+        "weekly_price_usd": settings.weekly_price_usd,
         "monthly_price_usd": settings.monthly_price_usd,
         "yearly_price_usd": settings.yearly_price_usd,
         "currency": "USD",
