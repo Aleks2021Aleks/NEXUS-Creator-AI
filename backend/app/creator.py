@@ -18,7 +18,7 @@ OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 
 class IdeaRequest(BaseModel):
     niche: str = Field(min_length=2, max_length=120)
-    platform: str = Field(default="TikTok", pattern="^(TikTok|YouTube Shorts|Both)$")
+    platform: str = Field(default="TikTok", pattern="^(TikTok|YouTube Shorts|Instagram Reels|All platforms|Both)$")
     language: str = Field(default="English", min_length=2, max_length=40)
     audience: str = Field(default="general audience", min_length=2, max_length=120)
     country: str = Field(default="United States", min_length=2, max_length=80)
@@ -26,7 +26,7 @@ class IdeaRequest(BaseModel):
 
 class ScriptRequest(BaseModel):
     idea: str = Field(min_length=8, max_length=1500)
-    platform: str = Field(default="TikTok", pattern="^(TikTok|YouTube Shorts|Both)$")
+    platform: str = Field(default="TikTok", pattern="^(TikTok|YouTube Shorts|Instagram Reels|All platforms|Both)$")
     language: str = Field(default="English", min_length=2, max_length=40)
     duration_seconds: int = Field(default=35, ge=15, le=180)
     tone: str = Field(default="energetic and clear", min_length=2, max_length=80)
