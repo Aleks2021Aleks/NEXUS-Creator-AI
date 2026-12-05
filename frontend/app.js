@@ -69,7 +69,11 @@ async function apiRequest(path, options = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(path, { ...options, headers });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.detail || payload.message || "Request failed. Please try again.");
+  if (!response.ok) {
+    const error = new Error(payload.detail || payload.message || "Request failed. Please try again.");
+    error.status = response.status;
+    throw error;
+  }
   return payload;
 }
 
@@ -122,7 +126,7 @@ async function createPaymentOrder(plan) {
     paymentPoller = setInterval(checkPaymentStatus, 12000);
     checkPaymentStatus();
   } catch (error) {
-    if (error.message.toLowerCase().includes("authentication")) {
+    if (error.status === 401 || error.status === 403) {
       localStorage.removeItem("nexus_access_token");
       openAuth(plan);
     } else {
