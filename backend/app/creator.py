@@ -36,7 +36,7 @@ class ScriptRequest(BaseModel):
 PLAN_QUOTAS = {
     "weekly": {"image": 10, "voice": 1, "ideas": 10, "script": 5, "video": 0, "period_days": 7},
     "creator": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
-    "monthly": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
+    "monthly": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 0, "period_days": 30},
     "pro": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 5, "period_days": 30},
     "studio": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 10, "period_days": 30},
     "yearly": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 0, "period_days": 30},
@@ -212,7 +212,7 @@ def usage(user: User = Depends(current_user), db: Session = Depends(get_db)):
         plan_quota = PLAN_QUOTAS[plan]
         used = {key: _count_action(db, user, "image" if key == "images" else key, start, end) for key in ("ideas", "script", "images", "voice", "video")}
         quotas = {"ideas": plan_quota["ideas"], "script": plan_quota["script"], "images": plan_quota["image"], "voice": plan_quota["voice"], "video": plan_quota["video"]}
-        return {"plan": "creator" if plan == "monthly" else plan, "is_owner": False,
+        return {"plan": plan, "is_owner": False,
                 "period_start": start.isoformat(), "period_end": end.isoformat(),
                 "quotas": quotas, "used": used,
                 "remaining": {key: max(0, quotas[key] - used[key]) for key in quotas},
