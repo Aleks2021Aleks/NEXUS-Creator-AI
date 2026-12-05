@@ -197,7 +197,140 @@ class ImageRequest(BaseModel):
 
 class VoiceRequest(BaseModel):
     text: str = Field(min_length=5, max_length=4000)
-    voice: str = Field(default="alloy", pattern="^(alloy|ash|coral|echo|fable|onyx|nova|sage|shimmer)$")
+    voice: str = Field(default="marin", pattern="^(alloy|ash|ballad|coral|echo|sage|shimmer|verse|marin|cedar)$")
+    style: str = Field(default="Natural", pattern="^(Natural|Warm|Confident|Expressive)$")
+
+
+def _generate_realtime_voice(text: str, voice: str, style: str) -> bytes:
+    """Generate a downloadable WAV voiceover using the Realtime API."""
+    if not settings.openai_api_key:
+        raise HTTPException(status_code=503, detail="Voice generation is not configured. Add an OpenAI API key.")
+
+    import io
+    import json
+    import wave
+
+    from websockets.exceptions import WebSocketException
+    from websockets.sync.client import connect
+
+    model = "gpt-realtime-2.1-mini"
+    url = f"wss://api.openai.com/v1/realtime?model={model}"
+    style_instructions = {
+        "Natural": "Use a clear, natural, conversational narration.",
+        "Warm": "Use a warm, friendly, reassuring narrator delivery.",
+        "Confident": "Use a confident, polished, authoritative narrator delivery.",
+        "Expressive": "Use expressive, engaging storytelling with varied intonation.",
+    }
+    instructions = (
+        "You are a professional voiceover narrator. Speak the user's supplied text exactly as written, "
+        "without adding an introduction, conclusion, commentary, or extra words. "
+        "Preserve the language, wording, punctuation, and meaning. "
+        + style_instructions.get(style, style_instructions["Natural"])
+    )
+    audio_chunks: list[bytes] = []
+    completed = False
+
+    try:
+        with connect(
+            url,
+            additional_headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+            open_timeout=25,
+            close_timeout=5,
+            max_size=16 * 1024 * 1024,
+        ) as ws:
+            # Wait for the server to create the Realtime session.
+            first_event = json.loads(ws.recv(timeout=30))
+            if first_event.get("type") == "error":
+                raise RuntimeError(first_event.get("error", {}).get("message", "Realtime session failed"))
+            if first_event.get("type") != "session.created":
+                raise RuntimeError("Realtime session did not initialize correctly")
+
+            ws.send(json.dumps({
+                "type": "session.update",
+                "session": {
+                    "type": "realtime",
+                    "instructions": instructions,
+                    "audio": {
+                        "output": {
+                            "format": {"type": "audio/pcm", "rate": 24000},
+                            "voice": voice,
+                        }
+                    },
+                },
+            }))
+
+            # Do not submit text until the server confirms the session settings.
+            while True:
+                event = json.loads(ws.recv(timeout=30))
+                if event.get("type") == "error":
+                    raise RuntimeError(event.get("error", {}).get("message", "Realtime session configuration failed"))
+                if event.get("type") == "session.updated":
+                    break
+
+            ws.send(json.dumps({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{
+                        "type": "input_text",
+                        "text": "Narrate the following text exactly as provided:\n\n" + text,
+                    }],
+                },
+            }))
+            ws.send(json.dumps({
+                "type": "response.create",
+                "response": {
+                    "output_modalities": ["audio"],
+                    "audio": {
+                        "output": {
+                            "format": {"type": "audio/pcm", "rate": 24000},
+                            "voice": voice,
+                        }
+                    },
+                    "max_output_tokens": 4096,
+                },
+            }))
+
+            while True:
+                event = json.loads(ws.recv(timeout=180))
+                event_type = event.get("type")
+                if event_type == "response.output_audio.delta":
+                    delta = event.get("delta")
+                    if delta:
+                        audio_chunks.append(base64.b64decode(delta))
+                elif event_type == "error":
+                    raise RuntimeError(event.get("error", {}).get("message", "Realtime voice generation failed"))
+                elif event_type == "response.done":
+                    response = event.get("response", {})
+                    if response.get("status") != "completed":
+                        details = response.get("status_details") or {}
+                        error = details.get("error") or {}
+                        raise RuntimeError(error.get("message") or "Realtime voice generation did not complete")
+                    completed = True
+                    break
+
+        pcm_audio = b"".join(audio_chunks)
+        if not completed or not pcm_audio:
+            raise RuntimeError("Realtime API returned no audio data")
+
+        # Realtime PCM output is mono, signed 16-bit little-endian at 24 kHz.
+        wav_buffer = io.BytesIO()
+        with wave.open(wav_buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(24000)
+            wav_file.writeframes(pcm_audio)
+        return wav_buffer.getvalue()
+
+    except HTTPException:
+        raise
+    except (WebSocketException, OSError, TimeoutError, ValueError, RuntimeError) as exc:
+        message = str(exc).lower()
+        if "insufficient_quota" in message or "billing" in message or "quota" in message:
+            raise HTTPException(status_code=502, detail="OpenAI API balance or spending limit reached. Check API billing in the OpenAI Platform.") from exc
+        raise HTTPException(status_code=502, detail="Realtime voice generation failed or timed out. Please retry; if it continues, check OpenAI API access and model availability.") from exc
+
 
 
 class ProjectSaveRequest(BaseModel):
@@ -241,20 +374,16 @@ def generate_voice(data: VoiceRequest, user: User = Depends(current_user), db: S
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="Voice generation is not configured. Add an OpenAI API key.")
     _check_usage_limit(db, user, limit)
-    try:
-        response = httpx.post(
-            "https://api.openai.com/v1/audio/speech",
-            headers={"Authorization": f"Bearer {settings.openai_api_key}"},
-            json={"model": "gpt-4o-mini-tts", "voice": data.voice, "input": data.text, "response_format": "mp3"},
-            timeout=120.0,
-        )
-        response.raise_for_status()
-        _record_usage(db, user, "voice")
-        return {"audio_base64": base64.b64encode(response.content).decode("ascii"), "mime_type": "audio/mpeg", "plan": plan}
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail="Voice provider rejected the request. Check OpenAI API access and billing.") from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="Could not generate voiceover right now. Please retry.") from exc
+    audio_wav = _generate_realtime_voice(data.text, data.voice, data.style)
+    _record_usage(db, user, "voice")
+    return {
+        "audio_base64": base64.b64encode(audio_wav).decode("ascii"),
+        "mime_type": "audio/wav",
+        "file_extension": "wav",
+        "model": "gpt-realtime-2.1-mini",
+        "plan": plan,
+    }
+
 
 
 @router.get("/projects")
