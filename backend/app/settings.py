@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     toncenter_api_key: str = ""
     ton_payment_network: str = "mainnet"
     openai_api_key: str = ""
+    openai_model: str = "gpt-6-luna"
     image_provider_api_key: str = ""
     tts_provider_api_key: str = ""
     object_storage_bucket: str = ""
