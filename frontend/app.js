@@ -12,7 +12,7 @@ async function api(path, options={}) {
   const res=await fetch(path,{...options,headers});
   const type=res.headers.get("content-type")||"";
   const data=type.includes("application/json")?await res.json():await res.text();
-  if(!res.ok) throw new Error((data&&data.detail)||"Request failed ("+res.status+")");
+  if(!res.ok){const detail=data&&data.detail;const message=Array.isArray(detail)?detail.map(x=>(Array.isArray(x.loc)?x.loc.join("."):"input")+": "+(x.msg||"invalid value")).join("; "):(typeof detail==="string"?detail:"Request failed ("+res.status+")");throw new Error(message);}
   return data;
 }
 function showAuth(mode="login",plan=null){authMode=mode;pendingPlan=plan;$("authTitle").textContent=mode==="login"?"Welcome back.":"Create your account."; $("authDescription").textContent=mode==="login"?"Sign in to your creator workspace.":"Create an account and verify your email to get started."; $("authSubmit").innerHTML=mode==="login"?"Sign in <span>→</span>":"Create account <span>→</span>";$("switchAuth").textContent=mode==="login"?"New to NEXUS? Create an account":"Already registered? Sign in";$("authMessage").textContent="";authLayer.classList.remove("hidden");authLayer.setAttribute("aria-hidden","false");}
