@@ -210,7 +210,6 @@ def create_order(
         "token_master": USDT_TON_MASTER,
         "receiver_address": settings.ton_receiver_address,
         "expires_at": order.expires_at.isoformat(),
-        "payment_uri": f"ton://transfer/{settings.ton_receiver_address}?amount=0",
         "status": order.status,
         "subscription_days": days,
         "note": "Send the exact USDT amount shown. The small final decimal digits identify your order.",
@@ -233,14 +232,14 @@ def get_order_status(
     expires = order.expires_at
     if expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
-    if order.status == "pending" and now > expires:
-        order.status = "expired"
-        db.commit()
     if order.status == "pending":
         transfer = _scan_for_payment(order)
-        if transfer:
+        if transfer and transfer["transaction_now"] <= int(expires.timestamp()):
             _activate_order(db, order, transfer)
             db.refresh(order)
+        elif now > expires:
+            order.status = "expired"
+            db.commit()
 
     return {
         "order_id": order.id,
