@@ -1,4 +1,4 @@
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -93,7 +93,7 @@ def _generate(instructions: str, prompt: str) -> str:
     return result
 
 
-def _record_usage(db: Session, user: User, action: str, limit: int) -> None:
+def _reserve_usage(db: Session, user: User, action: str, limit: int) -> None:
     now = datetime.now(timezone.utc)
     day_start = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
     count = db.scalar(
@@ -137,11 +137,13 @@ def generate_ideas(
         "to produce. Do not claim these are live trends or cite fabricated view/search statistics. "
         "Label the ideas 1 through 5."
     )
+    if not settings.openai_api_key:
+        raise HTTPException(status_code=503, detail="AI generation is not configured yet. Please try again later.")
+    _reserve_usage(db, user, "ideas", limit)
     result = _generate(
         "You are NEXUS Creator AI, an expert short-form content strategist. Be specific, original, practical, and concise. Avoid guarantees of virality.",
         prompt,
     )
-    _record_usage(db, user, "ideas", limit)
     return {"result": result, "platform": data.platform, "language": data.language, "plan": plan}
 
 
@@ -159,9 +161,11 @@ def generate_script(
         "(4) on-screen text per scene, (5) visual/B-roll direction, (6) caption, (7) CTA, "
         "(8) a short list of relevant hashtags. Keep spoken words suitable for the requested duration."
     )
+    if not settings.openai_api_key:
+        raise HTTPException(status_code=503, detail="AI generation is not configured yet. Please try again later.")
+    _reserve_usage(db, user, "script", limit)
     result = _generate(
         "You are NEXUS Creator AI, a senior short-form video scriptwriter and video editor. Produce clear, shootable instructions and natural spoken language.",
         prompt,
     )
-    _record_usage(db, user, "script", limit)
     return {"result": result, "platform": data.platform, "duration_seconds": data.duration_seconds, "plan": plan}
