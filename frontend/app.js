@@ -39,7 +39,7 @@ function showApp(){landing.classList.add("hidden");app.classList.remove("hidden"
 async function enterApp(){
  try{
   const [profile,usage]=await Promise.all([api("/api/v1/auth/profile"),api("/api/v1/creator/usage")]);
-  state.profile=profile;state.usage=usage;showApp();renderIdentity();renderUsage();const initialPage=location.hash.replace(/^#\\/?/,"")||"overview";navigate(initialPage,false);
+  state.profile=profile;state.usage=usage;showApp();renderIdentity();renderUsage();const initialPage=location.hash.replace(/^#\/?/,"")||"overview";navigate(initialPage,false);
  }catch(err){localStorage.removeItem("nexus_access_token");app.classList.add("hidden");landing.classList.remove("hidden");showAuth("login");$("authMessage").textContent=err.message;}
 }
 function renderIdentity(){
@@ -55,7 +55,7 @@ function navigate(page,updateUrl=true){
  renderPage(page);window.scrollTo({top:0,behavior:"smooth"});
 }
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
-window.addEventListener("popstate",()=>{const page=location.hash.replace(/^#\\/?/,"")||"overview";if(localStorage.getItem("nexus_access_token")&&app&&!app.classList.contains("hidden"))navigate(page,false);});
+window.addEventListener("popstate",()=>{const page=location.hash.replace(/^#\/?/,"")||"overview";if(localStorage.getItem("nexus_access_token")&&app&&!app.classList.contains("hidden"))navigate(page,false);});
 $("headerProfile").onclick=()=>navigate("profile");
 function field(label,id,placeholder="",value="",type="text"){return '<label>'+label+'<input id="'+id+'" type="'+type+'" placeholder="'+placeholder+'" value="'+escapeHtml(value)+'"></label>';}
 function selectField(label,id,options,value){return '<label>'+label+'<select id="'+id+'">'+options.map(o=>'<option '+(o===value?"selected":"")+'>'+escapeHtml(o)+'</option>').join("")+'</select></label>';}
