@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./nexus_creator.db"
     app_base_url: str = "http://localhost:8000"
     owner_email: str = ""
+    contact_email: str = ""
     trial_days: int = 3
     monthly_price_usd: int = 20
     yearly_price_usd: int = 199
