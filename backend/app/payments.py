@@ -77,8 +77,10 @@ def _split_revenue(amount_micro: int) -> tuple[int, int]:
 def _plan_details(plan: str) -> tuple[int, int, str]:
     if plan == "weekly":
         return settings.weekly_price_usd, 7, "Starter · 7 days"
-    if plan in {"creator", "monthly"}:
+    if plan == "creator":
         return settings.monthly_price_usd, 30, "Creator · 30 days"
+    if plan == "monthly":
+        return settings.monthly_price_usd, 30, "Legacy Monthly · 30 days"
     if plan == "pro":
         return settings.pro_price_usd, 30, "Pro · 30 days"
     if plan == "studio":
@@ -251,9 +253,9 @@ def _activate_order(db: Session, order: PaymentOrder, transfer: dict) -> None:
         current_end = current_end.replace(tzinfo=timezone.utc)
     was_active = bool(current_end and current_end > now and user.subscription_status == "active")
     base = current_end if was_active else now
-    canonical_plan = "creator" if order.plan == "monthly" else order.plan
+    canonical_plan = order.plan
     _, days, _ = _plan_details(canonical_plan)
-    old_plan = "creator" if user.subscription_plan == "monthly" else user.subscription_plan
+    old_plan = user.subscription_plan
     period_anchor = user.subscription_period_start
     if period_anchor and period_anchor.tzinfo is None:
         period_anchor = period_anchor.replace(tzinfo=timezone.utc)
