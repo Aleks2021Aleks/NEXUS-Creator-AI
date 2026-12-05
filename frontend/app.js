@@ -1,298 +1,136 @@
-const contactEmailLink = document.getElementById("contactEmail");
-fetch("/api/v1/config").then(response => response.ok ? response.json() : null).then(config => {
-  if (config && config.contact_email && contactEmailLink) {
-    contactEmailLink.href = `mailto:${config.contact_email}`;
-    contactEmailLink.textContent = config.contact_email;
-    contactEmailLink.setAttribute("aria-label", `Email NEXUS support at ${config.contact_email}`);
-  }
-}).catch(() => {});
+const $ = (id) => document.getElementById(id);
+const state = {profile:null, usage:null, page:"overview", projects:[], lastIdea:"", lastScript:"", imageData:"", voiceData:"", videoImages:[], videoAudio:null, orderId:null, paymentTimer:null};
+const landing=$("landing"), authLayer=$("authLayer"), app=$("app"), paymentLayer=$("paymentLayer");
+let authMode="login", pendingPlan=null;
+$("year").textContent=new Date().getFullYear();
 
-const yearNode = document.getElementById("year");
-if (yearNode) yearNode.textContent = new Date().getFullYear();
-
-const authModal = document.getElementById("authModal");
-const paymentModal = document.getElementById("paymentModal");
-const authForm = document.getElementById("authForm");
-const authMessage = document.getElementById("authMessage");
-const paymentStatus = document.getElementById("paymentStatus");
-let authMode = "register";
-let pendingPlan = null;
-let activeOrderId = null;
-let paymentPoller = null;
-
-function openModal(modal) {
-  modal.classList.add("is-open");
-  modal.setAttribute("aria-hidden", "false");
+async function api(path, options={}) {
+  const token=localStorage.getItem("nexus_access_token");
+  const headers={...(options.headers||{})};
+  if(options.body && !(options.body instanceof FormData)) headers["Content-Type"]="application/json";
+  if(token) headers.Authorization="Bearer "+token;
+  const res=await fetch(path,{...options,headers});
+  const type=res.headers.get("content-type")||"";
+  const data=type.includes("application/json")?await res.json():await res.text();
+  if(!res.ok) throw new Error((data&&data.detail)||"Request failed ("+res.status+")");
+  return data;
 }
-function closeModal(modal) {
-  modal.classList.remove("is-open");
-  modal.setAttribute("aria-hidden", "true");
-  if (modal === paymentModal && paymentPoller) {
-    clearInterval(paymentPoller);
-    paymentPoller = null;
+function showAuth(mode="login",plan=null){authMode=mode;pendingPlan=plan;$("authTitle").textContent=mode==="login"?"Welcome back.":"Create your account."; $("authDescription").textContent=mode==="login"?"Sign in to your creator workspace.":"Create an account and verify your email to get started."; $("authSubmit").innerHTML=mode==="login"?"Sign in <span>→</span>":"Create account <span>→</span>";$("switchAuth").textContent=mode==="login"?"New to NEXUS? Create an account":"Already registered? Sign in";$("authMessage").textContent="";authLayer.classList.remove("hidden");authLayer.setAttribute("aria-hidden","false");}
+function hideAuth(){authLayer.classList.add("hidden");authLayer.setAttribute("aria-hidden","true");}
+$("openLogin").onclick=()=>showAuth("login");$("openRegister").onclick=()=>showAuth("register");$("closeAuth").onclick=hideAuth;$("switchAuth").onclick=()=>showAuth(authMode==="login"?"register":"login",pendingPlan);
+document.querySelectorAll("[data-plan]").forEach(b=>b.addEventListener("click",()=>{pendingPlan=b.dataset.plan; if(localStorage.getItem("nexus_access_token"))createPaymentOrder(pendingPlan);else showAuth("login",pendingPlan);}));
+
+$("authForm").addEventListener("submit",async e=>{
+ e.preventDefault();const btn=$("authSubmit");btn.disabled=true;$("authMessage").textContent="Please wait…";
+ try{
+  const email=$("authEmail").value.trim(),password=$("authPassword").value;
+  if(authMode==="register"){
+   const r=await api("/api/v1/auth/register",{method:"POST",body:JSON.stringify({email,password})});
+   showAuth("login",pendingPlan);$("authEmail").value=email;$("authMessage").textContent=r.message||"Check your email and confirm your account, then sign in.";
+  }else{
+   const r=await api("/api/v1/auth/login",{method:"POST",body:JSON.stringify({email,password})});
+   localStorage.setItem("nexus_access_token",r.access_token);hideAuth();await enterApp();
+   if(pendingPlan)createPaymentOrder(pendingPlan);
   }
-}
-document.querySelectorAll("[data-close]").forEach(button => {
-  button.addEventListener("click", () => closeModal(document.getElementById(button.dataset.close)));
+ }catch(err){$("authMessage").textContent=err.message;}finally{btn.disabled=false;}
 });
-document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
-  backdrop.addEventListener("click", event => {
-    if (event.target === backdrop) closeModal(backdrop);
-  });
-});
-
-function setAuthMode(mode) {
-  authMode = mode;
-  document.getElementById("authTitle").innerHTML = mode === "register" ? 'Welcome to <span>NEXUS</span>' : 'Sign in to <span>NEXUS</span>';
-  document.getElementById("authDescription").textContent = mode === "register"
-    ? "Create an account to start your 3-day free trial."
-    : "Sign in to continue to your Creator AI workspace.";
-  document.getElementById("authSubmit").textContent = mode === "register" ? "Create account" : "Sign in";
-  document.getElementById("switchAuth").textContent = mode === "register"
-    ? "Already have an account? Sign in"
-    : "New to NEXUS? Create an account";
-  document.getElementById("authPassword").autocomplete = mode === "register" ? "new-password" : "current-password";
-  authMessage.textContent = "";
+function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function showApp(){landing.classList.add("hidden");app.classList.remove("hidden");}
+async function enterApp(){
+ try{
+  const [profile,usage]=await Promise.all([api("/api/v1/auth/profile"),api("/api/v1/creator/usage")]);
+  state.profile=profile;state.usage=usage;showApp();renderIdentity();renderUsage();navigate("overview");
+ }catch(err){localStorage.removeItem("nexus_access_token");app.classList.add("hidden");landing.classList.remove("hidden");showAuth("login");$("authMessage").textContent=err.message;}
 }
-document.getElementById("switchAuth").addEventListener("click", () => {
-  setAuthMode(authMode === "register" ? "login" : "register");
-});
-
-function openAuth(plan = null) {
-  pendingPlan = plan;
-  setAuthMode("register");
-  if (localStorage.getItem("nexus_access_token")) {
-    if (plan) createPaymentOrder(plan);
-    else openWorkspace();
-    return;
-  }
-  openModal(authModal);
+function renderIdentity(){
+ const p=state.profile||{},name=p.display_name||p.email?.split("@")[0]||"Creator";
+ $("sideName").textContent=name;$("sideEmail").textContent=p.email||"";$("sideAvatar").textContent=name.slice(0,1).toUpperCase();$("headerProfile").textContent=name.slice(0,1).toUpperCase();$("footerAccount").textContent=p.email||"";
 }
-document.getElementById("startTrial").addEventListener("click", () => openAuth());
-document.getElementById("buyWeekly").addEventListener("click", () => openAuth("weekly"));
-document.getElementById("buyMonthly").addEventListener("click", () => openAuth("monthly"));
-document.getElementById("buyYearly").addEventListener("click", () => openAuth("yearly"));
-
-async function apiRequest(path, options = {}) {
-  const token = localStorage.getItem("nexus_access_token");
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(path, { ...options, headers });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(payload.detail || payload.message || "Request failed. Please try again.");
-    error.status = response.status;
-    throw error;
-  }
-  return payload;
+function renderUsage(){const u=state.usage||{};$("usageCounter").textContent="AI generations "+(u.used_today??"—")+"/"+(u.daily_limit??"—");}
+function navigate(page){
+ state.page=page;document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
+ const titles={overview:"Overview",ideas:"Idea & Trend Lab",scripts:"Script Studio",images:"Image Studio",voice:"Voiceover Studio",video:"Video Editor",projects:"My Projects",profile:"My Profile",settings:"Settings",billing:"Subscription"};
+ $("pageTitle").textContent=titles[page]||"Workspace";$("pageEyebrow").textContent="NEXUS CREATOR AI / "+page.toUpperCase().replaceAll("-"," ");
+ renderPage(page);window.scrollTo({top:0,behavior:"smooth"});
 }
-
-authForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const button = document.getElementById("authSubmit");
-  button.disabled = true;
-  authMessage.textContent = "Please wait…";
-  try {
-    const email = document.getElementById("authEmail").value.trim();
-    const password = document.getElementById("authPassword").value;
-    if (authMode === "register") {
-      const result = await apiRequest("/api/v1/auth/register", {
-        method: "POST", body: JSON.stringify({ email, password })
-      });
-      authMessage.textContent = result.message || "Check your email to verify your account, then sign in.";
-      setAuthMode("login");
-      authMessage.textContent = "Account created. Check your email for the verification link, then sign in here.";
-    } else {
-      const result = await apiRequest("/api/v1/auth/login", {
-        method: "POST", body: JSON.stringify({ email, password })
-      });
-      localStorage.setItem("nexus_access_token", result.access_token);
-      closeModal(authModal);
-      if (pendingPlan) createPaymentOrder(pendingPlan);
-      else openWorkspace();
-    }
-  } catch (error) {
-    authMessage.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-});
-
-async function createPaymentOrder(plan) {
-  try {
-    const order = await apiRequest("/api/v1/payments/orders", {
-      method: "POST", body: JSON.stringify({ plan })
-    });
-    activeOrderId = order.order_id;
-    document.getElementById("paymentPlan").textContent =
-      `${order.plan_name} subscription · ${order.subscription_days} days`;
-    document.getElementById("paymentAmount").textContent = `${order.amount_usdt} USDT`;
-    document.getElementById("paymentAddress").value = order.receiver_address;
-    document.getElementById("paymentExpiry").textContent =
-      `Payment window ends: ${new Date(order.expires_at).toLocaleString()}`;
-    paymentStatus.classList.remove("success-message");
-    paymentStatus.textContent = "Waiting for your USDT transfer…";
-    openModal(paymentModal);
-    if (paymentPoller) clearInterval(paymentPoller);
-    paymentPoller = setInterval(checkPaymentStatus, 12000);
-    checkPaymentStatus();
-  } catch (error) {
-    if (error.status === 401 || error.status === 403) {
-      localStorage.removeItem("nexus_access_token");
-      openAuth(plan);
-    } else {
-      alert(error.message);
-    }
-  }
+document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
+$("headerProfile").onclick=()=>navigate("profile");
+function field(label,id,placeholder="",value="",type="text"){return '<label>'+label+'<input id="'+id+'" type="'+type+'" placeholder="'+placeholder+'" value="'+escapeHtml(value)+'"></label>';}
+function selectField(label,id,options,value){return '<label>'+label+'<select id="'+id+'">'+options.map(o=>'<option '+(o===value?"selected":"")+'>'+escapeHtml(o)+'</option>').join("")+'</select></label>';}
+function pageCard(kicker,title,description,body){return '<section class="panel"><div class="eyebrow">'+kicker+'</div><h2>'+title+'</h2><p class="panel-intro">'+description+'</p>'+body+'</section>';}
+function renderPage(page){
+ const p=state.profile||{};
+ if(page==="overview"){
+  $("pageContent").innerHTML='<div class="welcome-banner"><div><div class="eyebrow">YOUR CREATIVE COMMAND CENTER</div><h2>Make something <em>remarkable.</em></h2><p>Your next content workflow starts here. Choose a tool and move from concept to finished video.</p></div><div class="banner-orb">N</div></div><div class="stats-grid"><article class="stat-card"><small>PLAN</small><strong>'+escapeHtml((state.usage?.plan||"trial").toUpperCase())+'</strong><span>Current access tier</span></article><article class="stat-card"><small>GENERATIONS TODAY</small><strong>'+escapeHtml(state.usage?.used_today??0)+' / '+escapeHtml(state.usage?.daily_limit??0)+'</strong><span>Daily AI usage</span></article><article class="stat-card"><small>PROJECT LIBRARY</small><strong id="projectCount">—</strong><span>Saved creative work</span></article></div><div class="section-head"><div><div class="eyebrow">YOUR TOOLKIT</div><h2>Choose your next step</h2></div></div><div class="tool-grid">'+toolTile("ideas","✧","Idea & Trend Lab","Find angles and content concepts")+toolTile("scripts","✎","Script Studio","Create hooks and scene-by-scene scripts")+toolTile("images","▧","Image Studio","Generate visuals for every scene")+toolTile("voice","♫","Voiceover Studio","Create AI narration from text")+toolTile("video","▣","Video Editor","Assemble images, captions and voice")+toolTile("projects","▤","My Projects","Return to your saved work")+'</div><div class="notice-line">Tip: Start with an idea, create a script, generate scene visuals, record a voiceover and assemble everything in Video Editor.</div>';
+  loadProjectCount();return;
+ }
+ if(page==="ideas"){
+  $("pageContent").innerHTML=pageCard("01 / RESEARCH","Idea & Trend Lab","Generate content concepts tailored to your niche, platform and audience.",'<form id="ideasForm" class="tool-form">'+field("Niche or topic","ideaNiche","AI tools, finance, fitness…")+ '<div class="form-row">'+selectField("Platform","ideaPlatform",["TikTok","YouTube Shorts","Instagram Reels","All platforms"],"TikTok")+selectField("Language","ideaLanguage",["English","Ukrainian","Spanish","German","French"],p.preferred_language||"English")+'</div><div class="form-row">'+field("Target audience","ideaAudience","Beginners, entrepreneurs…","general audience")+field("Target country","ideaCountry","United States","United States")+'</div><button class="btn btn-primary" id="ideasSubmit">Generate 5 ideas →</button></form><div id="ideasOutput" class="output-box">Your ideas will appear here.</div>');
+  $("ideasForm").onsubmit=async e=>{e.preventDefault();await generateText("/api/v1/creator/ideas",{niche:$("ideaNiche").value,platform:$("ideaPlatform").value,language:$("ideaLanguage").value,audience:$("ideaAudience").value,country:$("ideaCountry").value},"ideasOutput","ideasSubmit","Generate 5 ideas →","ideas");};return;
+ }
+ if(page==="scripts"){
+  $("pageContent").innerHTML=pageCard("02 / WRITING","Script Studio","Create a complete short-form script with hook, narration, visual direction, captions and CTA.",'<form id="scriptForm" class="tool-form">'+ '<label>Video idea<textarea id="scriptIdea" rows="5" placeholder="Describe the video you want to create…" required></textarea></label><div class="form-row">'+selectField("Platform","scriptPlatform",["TikTok","YouTube Shorts","Instagram Reels","All platforms"],"TikTok")+selectField("Language","scriptLanguage",["English","Ukrainian","Spanish","German","French"],p.preferred_language||"English")+'</div><div class="form-row">'+selectField("Duration","scriptDuration",["15","25","35","45","60","90"],"35")+selectField("Tone","scriptTone",["energetic and clear","educational and engaging","cinematic storytelling","funny and surprising","documentary"],"energetic and clear")+'</div><button class="btn btn-primary" id="scriptSubmit">Create full script →</button></form><div id="scriptOutput" class="output-box">Your production-ready script will appear here.</div>');
+  $("scriptForm").onsubmit=async e=>{e.preventDefault();await generateText("/api/v1/creator/script",{idea:$("scriptIdea").value,platform:$("scriptPlatform").value,language:$("scriptLanguage").value,duration_seconds:Number($("scriptDuration").value),tone:$("scriptTone").value},"scriptOutput","scriptSubmit","Create full script →","script");};return;
+ }
+ if(page==="images"){
+  $("pageContent").innerHTML=pageCard("03 / VISUAL PRODUCTION","AI Image Studio","Create vertical artwork and scene visuals from a detailed prompt.",'<form id="imageForm" class="tool-form">'+ '<label>Describe your image<textarea id="imagePrompt" rows="4" required placeholder="A cinematic close-up of a futuristic city at night, dramatic lighting…"></textarea></label><div class="form-row">'+selectField("Visual style","imageStyle",["cinematic","photorealistic","3D render","anime illustration","editorial photography","minimalist"],"cinematic")+selectField("Format","imageFormat",["Vertical 9:16","Square 1:1","Landscape 16:9"],"Vertical 9:16")+'</div><button class="btn btn-primary" id="imageSubmit">Generate image →</button></form><div id="imageOutput" class="media-output"><span>Your generated image will appear here.</span></div>');$("imageForm").onsubmit=async e=>{e.preventDefault();const b=$("imageSubmit"),o=$("imageOutput");b.disabled=true;b.textContent="Generating image…";o.textContent="Creating your visual. This may take a moment.";try{const r=await api("/api/v1/creator/image",{method:"POST",body:JSON.stringify({prompt:$("imagePrompt").value,style:$("imageStyle").value})});state.imageData=r.image_data_url;o.innerHTML='<img class="generated-image" src="'+r.image_data_url+'" alt="Generated artwork"><div class="media-actions"><button class="btn btn-outline" id="downloadImage">Download image</button><button class="btn btn-outline" id="saveImage">Save to projects</button><button class="btn btn-primary" id="useImage">Use in video editor →</button></div>'; $("downloadImage").onclick=()=>downloadData(state.imageData,"nexus-creator-image.png");$("saveImage").onclick=()=>saveProject("AI visual","image",$("imagePrompt").value);$("useImage").onclick=()=>{state.videoImages=[state.imageData];navigate("video");};await refreshUsage();}catch(err){o.textContent=err.message;}finally{b.disabled=false;b.textContent="Generate image →";}};return;
+ }
+ if(page==="voice"){
+  $("pageContent").innerHTML=pageCard("04 / AUDIO PRODUCTION","Voiceover Studio","Convert your narration into an MP3 voice track. Review the text before generating.",'<form id="voiceForm" class="tool-form"><label>Narration text<textarea id="voiceText" rows="7" required placeholder="Paste your script or write the narration here…"></textarea></label><div class="form-row">'+selectField("AI voice","voiceName",["alloy","ash","coral","echo","fable","onyx","nova","sage","shimmer"],"alloy")+selectField("Delivery","voiceStyle",["Natural","Warm","Confident","Expressive"],"Natural")+'</div><button class="btn btn-primary" id="voiceSubmit">Generate voiceover →</button></form><div id="voiceOutput" class="media-output"><span>Your voiceover will appear here.</span></div>');$("voiceForm").onsubmit=async e=>{e.preventDefault();const b=$("voiceSubmit"),o=$("voiceOutput");b.disabled=true;b.textContent="Generating voice…";o.textContent="Generating your narration…";try{const r=await api("/api/v1/creator/voice",{method:"POST",body:JSON.stringify({text:$("voiceText").value,voice:$("voiceName").value})});const bytes=Uint8Array.from(atob(r.audio_base64),c=>c.charCodeAt(0));const blob=new Blob([bytes],{type:r.mime_type});state.voiceData=URL.createObjectURL(blob);o.innerHTML='<audio controls class="audio-player" src="'+state.voiceData+'"></audio><div class="media-actions"><button class="btn btn-outline" id="downloadVoice">Download MP3</button><button class="btn btn-outline" id="saveVoice">Save to projects</button><button class="btn btn-primary" id="useVoice">Use in video editor →</button></div>'; $("downloadVoice").onclick=()=>downloadBlob(blob,"nexus-voiceover.mp3");$("saveVoice").onclick=()=>saveProject("AI voiceover","voice",$("voiceText").value);$("useVoice").onclick=()=>{state.videoAudio=blob;navigate("video");};await refreshUsage();}catch(err){o.textContent=err.message;}finally{b.disabled=false;b.textContent="Generate voiceover →";}};return;
+ }
+ if(page==="video"){
+  $("pageContent").innerHTML=pageCard("05 / VIDEO PRODUCTION","Video Editor","Build a vertical video from scene images, captions and narration. Export a WebM video file from your browser.",'<div class="editor-layout"><section class="editor-controls"><label>Video title<input id="videoTitle" placeholder="My new Short"></label><label>Scene images<input id="videoFiles" type="file" accept="image/*" multiple></label><p class="helper">Add several images, or use a visual from Image Studio.</p><label>Voiceover / soundtrack<input id="videoAudioFile" type="file" accept="audio/*"></label><p class="helper">You can also use the voiceover generated in Voiceover Studio.</p><label>On-screen captions<textarea id="videoCaption" rows="4" placeholder="Add the key message or subtitle shown over the scenes…"></textarea></label><div class="form-row">'+selectField("Video length","videoLength",["10","15","20","30","45","60"],"15")+selectField("Aspect ratio","videoRatio",["9:16 vertical","1:1 square","16:9 landscape"],"9:16 vertical")+'</div><button class="btn btn-primary" id="exportVideo">Render and export video →</button><div id="videoStatus" class="message"></div></section><section class="preview-column"><div class="video-canvas-wrap"><canvas id="videoCanvas" width="540" height="960"></canvas></div><div id="sceneCount" class="helper">No scene images selected yet.</div><div id="videoDownload"></div></section></div>');$("videoFiles").onchange=async e=>{state.videoImages=await Promise.all([...e.target.files].map(file=>readData(file)));updateSceneCount();drawVideoPreview();};$("videoAudioFile").onchange=e=>{state.videoAudio=e.target.files[0]||null;};updateSceneCount();if(state.videoImages.length)drawVideoPreview();$("exportVideo").onclick=exportVideo;return;
+ }
+ if(page==="projects"){renderProjects();return;}
+ if(page==="profile"){
+  $("pageContent").innerHTML=pageCard("ACCOUNT / PROFILE","My Profile","Manage the personal details attached to your NEXUS Creator AI account.",'<form id="profileForm" class="tool-form profile-form">'+field("Display name","profileName","Your creator name",p.display_name||"")+field("Email address","profileEmail","",p.email||"","email")+'<div class="form-row">'+selectField("Preferred language","profileLanguage",["English","Ukrainian","Spanish","German","French"],p.preferred_language||"English")+selectField("Time zone","profileTimezone",["Europe/Kyiv","Europe/London","Europe/Berlin","America/New_York","America/Los_Angeles","UTC"],p.timezone_name||"Europe/Kyiv")+'</div><div class="profile-meta">Account ID: '+escapeHtml(p.id||"—")+'<br>Email status: '+(p.email_verified?"Verified":"Not verified")+'<br>Joined: '+(p.created_at?new Date(p.created_at).toLocaleDateString():"—")+'</div><button class="btn btn-primary">Save profile</button></form><div id="profileMessage" class="message"></div>');$("profileEmail").disabled=true;$("profileForm").onsubmit=saveProfile;return;
+ }
+ if(page==="settings"){
+  const pref=JSON.parse(localStorage.getItem("nexus_creator_preferences")||"{}");
+  $("pageContent").innerHTML=pageCard("PREFERENCES","Settings","Personalize your creator workspace and default production options.",'<form id="settingsForm" class="tool-form">'+selectField("Default platform","defaultPlatform",["TikTok","YouTube Shorts","Instagram Reels","All platforms"],pref.platform||"TikTok")+selectField("Default output language","defaultLanguage",["English","Ukrainian","Spanish","German","French"],pref.language||p.preferred_language||"English")+selectField("Default video format","defaultFormat",["9:16 vertical","1:1 square","16:9 landscape"],pref.format||"9:16 vertical")+'<label class="toggle-row"><span><b>Auto-save generated text</b><small>Keep generated ideas and scripts in My Projects when you save them.</small></span><input id="autoSave" type="checkbox" '+(pref.autoSave!==false?"checked":"")+'></label><label class="toggle-row"><span><b>Compact workspace</b><small>Use tighter spacing across the creator dashboard.</small></span><input id="compactMode" type="checkbox" '+(pref.compact?"checked":"")+'></label><button class="btn btn-primary">Save settings</button></form><div id="settingsMessage" class="message"></div>');$("settingsForm").onsubmit=e=>{e.preventDefault();const v={platform:$("defaultPlatform").value,language:$("defaultLanguage").value,format:$("defaultFormat").value,autoSave:$("autoSave").checked,compact:$("compactMode").checked};localStorage.setItem("nexus_creator_preferences",JSON.stringify(v));document.body.classList.toggle("compact-workspace",v.compact);$("settingsMessage").textContent="Settings saved on this device.";};document.body.classList.toggle("compact-workspace",!!pref.compact);return;
+ }
+ if(page==="billing"){
+  const plan=(state.usage?.plan||"trial").toUpperCase();
+  $("pageContent").innerHTML='<div class="welcome-banner billing-banner"><div><div class="eyebrow">YOUR ACCESS</div><h2>'+escapeHtml(plan)+' <em>PLAN</em></h2><p>Manage your NEXUS Creator AI subscription. Payments are processed in USDT on TON Mainnet.</p></div><div class="banner-orb">◇</div></div><div class="landing-prices in-app-prices"><article><small>7 DAYS</small><strong>$6</strong><p>7 days of access</p><button class="btn btn-outline" data-plan="weekly">Choose 7 days</button></article><article><small>MONTHLY</small><strong>$20</strong><p>30 days of access</p><button class="btn btn-outline" data-plan="monthly">Choose monthly</button></article><article class="featured"><small>YEARLY · BEST VALUE</small><strong>$199</strong><p>365 days of access</p><button class="btn btn-primary" data-plan="yearly">Choose yearly</button></article></div><div class="notice-line">To pay, send the exact USDT amount on TON Mainnet to the wallet shown in checkout. The order is verified automatically on-chain.</div>';document.querySelectorAll("#pageContent [data-plan]").forEach(b=>b.onclick=()=>createPaymentOrder(b.dataset.plan));return;
+ }
 }
-
-async function checkPaymentStatus() {
-  if (!activeOrderId) return;
-  try {
-    const result = await apiRequest(`/api/v1/payments/orders/${activeOrderId}`);
-    if (result.status === "paid") {
-      if (paymentPoller) clearInterval(paymentPoller);
-      paymentPoller = null;
-      paymentStatus.textContent = "Payment confirmed! Your NEXUS Creator AI subscription is active.";
-      paymentStatus.classList.add("success-message");
-    } else if (result.status === "expired") {
-      if (paymentPoller) clearInterval(paymentPoller);
-      paymentPoller = null;
-      paymentStatus.textContent = "This payment request expired. Close this window and create a new order.";
-    } else if (result.status === "duplicate") {
-      if (paymentPoller) clearInterval(paymentPoller);
-      paymentPoller = null;
-      paymentStatus.textContent = "This transaction was already credited to another order. Contact support with your transaction hash.";
-    }
-  } catch (error) {
-    paymentStatus.textContent = error.message;
-  }
+function toolTile(page,icon,title,desc){return '<button class="tool-tile" data-go="'+page+'"><span>'+icon+'</span><b>'+title+'</b><small>'+desc+'</small><i>→</i></button>';}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-go]");if(t)navigate(t.dataset.go);});
+async function refreshUsage(){try{state.usage=await api("/api/v1/creator/usage");renderUsage();}catch(e){}}
+async function generateText(path,payload,outId,buttonId,label,type){
+ const b=$(buttonId),o=$(outId);b.disabled=true;b.textContent="Generating…";o.textContent="NEXUS is preparing your content…";
+ try{const r=await api(path,{method:"POST",body:JSON.stringify(payload)});o.textContent=r.result;if(type==="ideas")state.lastIdea=r.result;else state.lastScript=r.result;o.innerHTML='<div class="result-text">'+escapeHtml(r.result).replace(/\n/g,"<br>")+'</div><div class="result-actions"><button class="btn btn-outline" id="copyResult">Copy result</button><button class="btn btn-outline" id="saveResult">Save to projects</button>'+(type==="script"?'<button class="btn btn-primary" id="sendToVoice">Create voiceover →</button>':"")+'</div>'; $("copyResult").onclick=()=>navigator.clipboard.writeText(r.result);$("saveResult").onclick=()=>saveProject(type==="ideas"?"Video ideas":"Video script",type,r.result);if(type==="script")$("sendToVoice").onclick=()=>{navigate("voice");setTimeout(()=>$("voiceText").value=r.result,0);};await refreshUsage();}catch(err){o.textContent=err.message;}finally{b.disabled=false;b.textContent=label;}
 }
-document.getElementById("copyAddress").addEventListener("click", async () => {
-  const address = document.getElementById("paymentAddress").value;
-  try {
-    await navigator.clipboard.writeText(address);
-    document.getElementById("copyAddress").textContent = "Copied";
-  } catch {
-    document.getElementById("paymentAddress").select();
-    document.execCommand("copy");
-    document.getElementById("copyAddress").textContent = "Copied";
-  }
-});
-
-
-async function restorePendingCheckout() {
-  if (!localStorage.getItem("nexus_access_token")) return;
-  try {
-    const order = await apiRequest("/api/v1/payments/current-order");
-    activeOrderId = order.order_id;
-    document.getElementById("paymentPlan").textContent = `${order.plan_name} subscription`;
-    document.getElementById("paymentAmount").textContent = `${order.amount_usdt} USDT`;
-    document.getElementById("paymentAddress").value = order.receiver_address;
-    document.getElementById("paymentExpiry").textContent = `Payment window ends: ${new Date(order.expires_at).toLocaleString()}`;
-    paymentStatus.classList.remove("success-message");
-    paymentStatus.textContent = order.status === "paid"
-      ? "Payment confirmed! Your NEXUS Creator AI subscription is active."
-      : order.status === "expired"
-        ? "This payment request expired."
-        : "Waiting for your USDT transfer…";
-    openModal(paymentModal);
-    if (order.status === "pending") {
-      if (paymentPoller) clearInterval(paymentPoller);
-      paymentPoller = setInterval(checkPaymentStatus, 12000);
-    } else if (paymentPoller) {
-      clearInterval(paymentPoller);
-      paymentPoller = null;
-    }
-  } catch (error) {
-    // No open order is normal; expired sessions are handled at next sign-in.
-    if (error.status === 401) localStorage.removeItem("nexus_access_token");
-  }
+async function saveProject(title,type,content){try{await api("/api/v1/creator/projects",{method:"POST",body:JSON.stringify({title,project_type:type,content})});toast("Saved to My Projects");}catch(e){toast(e.message);}}
+function toast(message){let n=$("toast");if(!n){n=document.createElement("div");n.id="toast";n.className="toast";document.body.append(n);}n.textContent=message;n.classList.add("show");setTimeout(()=>n.classList.remove("show"),2600);}
+async function renderProjects(){ $("pageContent").innerHTML='<div class="section-head"><div><div class="eyebrow">YOUR CREATIVE LIBRARY</div><h2>My Projects</h2><p>Saved ideas, scripts and production notes.</p></div><button class="btn btn-outline" id="refreshProjects">Refresh</button></div><div id="projectsList" class="projects-list">Loading projects…</div>'; $("refreshProjects").onclick=renderProjects;try{const r=await api("/api/v1/creator/projects");state.projects=r.projects;$("projectsList").innerHTML=r.projects.length?r.projects.map(p=>'<article class="project-row"><div class="project-type">'+escapeHtml(p.project_type.toUpperCase())+'</div><div class="project-info"><b>'+escapeHtml(p.title)+'</b><small>'+new Date(p.created_at).toLocaleString()+'</small><p>'+escapeHtml(p.content.slice(0,220))+(p.content.length>220?"…":"")+'</p></div><div class="project-actions"><button data-project-open="'+p.id+'">Open</button><button data-project-delete="'+p.id+'">Delete</button></div></article>').join(""):'<div class="empty-state">No saved projects yet. Save your first idea, script or voiceover from any studio.</div>'; $("projectsList").querySelectorAll("[data-project-open]").forEach(b=>b.onclick=()=>{const p=state.projects.find(x=>x.id===Number(b.dataset.projectOpen));if(!p)return;const w=window.open("","_blank");w.document.write("<pre style='white-space:pre-wrap;font:16px/1.6 system-ui;padding:30px'>"+escapeHtml(p.content)+"</pre>");});$("projectsList").querySelectorAll("[data-project-delete]").forEach(b=>b.onclick=async()=>{if(!confirm("Delete this saved project?"))return;await api("/api/v1/creator/projects/"+b.dataset.projectDelete,{method:"DELETE"});renderProjects();});}catch(e){$("projectsList").textContent=e.message;}}
+async function loadProjectCount(){try{const r=await api("/api/v1/creator/projects");$("projectCount").textContent=r.projects.length;}catch(e){$("projectCount").textContent="—";}}
+async function saveProfile(e){e.preventDefault();const msg=$("profileMessage");try{state.profile=await api("/api/v1/auth/profile",{method:"PATCH",body:JSON.stringify({display_name:$("profileName").value,preferred_language:$("profileLanguage").value,timezone_name:$("profileTimezone").value})});renderIdentity();msg.textContent="Profile updated successfully.";}catch(err){msg.textContent=err.message;}}
+function readData(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});}
+function updateSceneCount(){$("sceneCount").textContent=state.videoImages.length+" scene image(s) ready"+(state.videoAudio?" · audio track ready":"");}
+function drawVideoPreview(){const c=$("videoCanvas");if(!c)return;const ctx=c.getContext("2d");ctx.fillStyle="#101727";ctx.fillRect(0,0,c.width,c.height);if(!state.videoImages.length){ctx.fillStyle="#d8e4f7";ctx.font="bold 30px system-ui";ctx.fillText("YOUR VIDEO PREVIEW",42,450);ctx.font="20px system-ui";ctx.fillText("Add scene images to begin",42,495);return;}const img=new Image();img.onload=()=>{ctx.drawImage(img,0,0,c.width,c.height);const text=$("videoCaption")?.value||"";if(text){ctx.fillStyle="rgba(0,0,0,.55)";ctx.fillRect(0,700,c.width,220);ctx.fillStyle="#fff";ctx.font="bold 28px system-ui";wrapText(ctx,text,35,760,c.width-70,42);}};img.src=state.videoImages[0];}
+function wrapText(ctx,text,x,y,maxWidth,lineHeight){let line="";for(const word of text.split(/\s+/)){const test=line?line+" "+word:word;if(ctx.measureText(test).width>maxWidth&&line){ctx.fillText(line,x,y);line=word;y+=lineHeight;}else line=test;}if(line)ctx.fillText(line,x,y);}
+async function exportVideo(){
+ const btn=$("exportVideo"),status=$("videoStatus"),out=$("videoDownload");if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream){status.textContent="This browser does not support video export. Try the latest Chrome or Edge.";return;}
+ btn.disabled=true;status.textContent="Preparing your video…";out.innerHTML="";
+ const canvas=$("videoCanvas"),ctx=canvas.getContext("2d"),ratio=$("videoRatio").value;canvas.width=ratio.startsWith("1:1")?720:ratio.startsWith("16:9")?960:540;canvas.height=ratio.startsWith("1:1")?720:ratio.startsWith("16:9")?540:960;
+ const duration=Number($("videoLength").value)*1000,images=await Promise.all(state.videoImages.map(src=>new Promise(resolve=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>resolve(null);im.src=typeof src==="string"?src:URL.createObjectURL(src);})));
+ const stream=canvas.captureStream(30);let audioEl=null,audioCtx=null;
+ try{
+  if(state.videoAudio){const url=state.videoAudio instanceof Blob?URL.createObjectURL(state.videoAudio):state.videoAudio;audioEl=new Audio(url);audioEl.crossOrigin="anonymous";audioCtx=new AudioContext();const source=audioCtx.createMediaElementSource(audioEl);const dest=audioCtx.createMediaStreamDestination();source.connect(dest);source.connect(audioCtx.destination);dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));}
+  const chunks=[],mime=MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")?"video/webm;codecs=vp9,opus":"video/webm";const recorder=new MediaRecorder(stream,{mimeType:mime});recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};const finished=new Promise(resolve=>recorder.onstop=()=>resolve(new Blob(chunks,{type:"video/webm"})));recorder.start(250);if(audioEl){await audioCtx.resume();await audioEl.play().catch(()=>{});}
+  const start=performance.now();await new Promise(resolve=>{function frame(now){const elapsed=now-start,index=images.length?Math.min(images.length-1,Math.floor(elapsed/(duration/Math.max(images.length,1)))):0;ctx.fillStyle="#0b1020";ctx.fillRect(0,0,canvas.width,canvas.height);const im=images[index];if(im){const scale=Math.max(canvas.width/im.width,canvas.height/im.height),w=im.width*scale,h=im.height*scale;ctx.drawImage(im,(canvas.width-w)/2,(canvas.height-h)/2,w,h);}else{const g=ctx.createLinearGradient(0,0,canvas.width,canvas.height);g.addColorStop(0,"#1a3150");g.addColorStop(1,"#111323");ctx.fillStyle=g;ctx.fillRect(0,0,canvas.width,canvas.height);}const title=$("videoTitle").value||"NEXUS CREATOR AI";ctx.fillStyle="rgba(0,0,0,.3)";ctx.fillRect(0,0,canvas.width,70);ctx.fillStyle="#fff";ctx.font="bold 22px system-ui";ctx.fillText(title.slice(0,45),24,44);const caption=$("videoCaption").value;if(caption){ctx.fillStyle="rgba(0,0,0,.62)";ctx.fillRect(0,canvas.height*.68,canvas.width,canvas.height*.28);ctx.fillStyle="#fff";ctx.font="bold 28px system-ui";wrapText(ctx,caption,25,canvas.height*.76,canvas.width-50,40);}ctx.fillStyle="#75e6df";ctx.fillRect(0,canvas.height-8,canvas.width*Math.min(1,elapsed/duration),8);if(elapsed<duration)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
+  if(audioEl)audioEl.pause();recorder.stop();const blob=await finished;const url=URL.createObjectURL(blob);out.innerHTML='<a class="btn btn-primary" id="downloadVideo" href="'+url+'" download="nexus-creator-video.webm">Download rendered video ↓</a><p class="helper">Your video is ready. Export format: WebM. You can convert it to MP4 in your preferred editor.</p>';status.textContent="Video rendered successfully."; $("downloadVideo").onclick=()=>saveProject($("videoTitle").value||"Video project","video",$("videoCaption").value||"Rendered video project"); 
+ }catch(err){status.textContent="Video export failed: "+err.message;}finally{btn.disabled=false;btn.textContent="Render and export video →";if(audioCtx)audioCtx.close();}
 }
-restorePendingCheckout();
-
-
-const workspaceModal = document.getElementById("workspaceModal");
-document.getElementById("headerAccount").addEventListener("click", () => {
-  if (localStorage.getItem("nexus_access_token")) openWorkspace();
-  else openAuth();
-});
-
-async function openWorkspace() {
-  closeModal(authModal);
-  openModal(workspaceModal);
-  document.getElementById("workspaceAccount").textContent = "Loading account status…";
-  try {
-    const profile = await apiRequest("/api/v1/auth/me");
-    document.getElementById("headerAccount").innerHTML = "My workspace <span>↗</span>";
-    document.getElementById("workspaceAccount").textContent =
-      `${profile.email} · ${profile.plan.toUpperCase()} · ${profile.access_active ? "Access active" : "Access expired"}`;
-    try {
-      const usage = await apiRequest("/api/v1/creator/usage");
-      document.getElementById("usageCounter").textContent =
-        `AI generations today: ${usage.used_today}/${usage.daily_limit}`;
-    } catch (usageError) {
-      document.getElementById("usageCounter").textContent = "Subscription required for AI tools";
-    }
-    if (!profile.access_active) {
-      document.getElementById("ideasResult").textContent = "Your trial or subscription has ended. Choose a plan on the Pricing section to continue.";
-      document.getElementById("scriptResult").textContent = "Your trial or subscription has ended. Choose a plan on the Pricing section to continue.";
-    }
-  } catch (error) {
-    if (error.status === 401) {
-      localStorage.removeItem("nexus_access_token");
-      closeModal(workspaceModal);
-      openAuth();
-    } else {
-      document.getElementById("workspaceAccount").textContent = error.message;
-    }
-  }
+function downloadBlob(blob,name){const a=document.createElement("a"),url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);}
+function downloadData(data,name){const a=document.createElement("a");a.href=data;a.download=name;a.click();}
+async function createPaymentOrder(plan){
+ try{const o=await api("/api/v1/payments/orders",{method:"POST",body:JSON.stringify({plan})});state.orderId=o.order_id;$("paymentPlan").textContent=o.plan_name+" subscription · "+o.subscription_days+" days";$("paymentAmount").textContent=o.amount_usdt+" USDT";$("paymentAddress").value=o.receiver_address;$("paymentExpiry").textContent="Expires "+new Date(o.expires_at).toLocaleString();$("paymentStatus").textContent="Waiting for your USDT transfer…";paymentLayer.classList.remove("hidden");if(state.paymentTimer)clearInterval(state.paymentTimer);state.paymentTimer=setInterval(checkPayment,12000);checkPayment();}catch(e){toast(e.message);if(e.message.includes("Authentication")){localStorage.removeItem("nexus_access_token");showAuth("login",plan);}}
 }
-
-document.getElementById("logoutButton").addEventListener("click", () => {
-  localStorage.removeItem("nexus_access_token");
-  closeModal(workspaceModal);
-  document.getElementById("headerAccount").innerHTML = "Sign in <span>↗</span>";
-});
-
-async function submitCreatorForm(formId, endpoint, payload, resultId, buttonId) {
-  const button = document.getElementById(buttonId);
-  const output = document.getElementById(resultId);
-  button.disabled = true;
-  button.textContent = "Generating…";
-  output.textContent = "NEXUS Creator AI is preparing your content…";
-  try {
-    const result = await apiRequest(endpoint, { method: "POST", body: JSON.stringify(payload) });
-    output.textContent = result.result;
-    const usage = await apiRequest("/api/v1/creator/usage");
-    document.getElementById("usageCounter").textContent =
-      `AI generations today: ${usage.used_today}/${usage.daily_limit}`;
-  } catch (error) {
-    output.textContent = error.message;
-  } finally {
-    button.disabled = false;
-    button.textContent = buttonId === "ideasSubmit" ? "Generate 5 ideas →" : "Create video script →";
-  }
-}
-
-document.getElementById("ideasForm").addEventListener("submit", event => {
-  event.preventDefault();
-  submitCreatorForm("ideasForm", "/api/v1/creator/ideas", {
-    niche: document.getElementById("ideaNiche").value.trim(),
-    platform: document.getElementById("ideaPlatform").value,
-    language: document.getElementById("ideaLanguage").value,
-    audience: document.getElementById("ideaAudience").value.trim(),
-    country: document.getElementById("ideaCountry").value.trim()
-  }, "ideasResult", "ideasSubmit");
-});
-
-document.getElementById("scriptForm").addEventListener("submit", event => {
-  event.preventDefault();
-  submitCreatorForm("scriptForm", "/api/v1/creator/script", {
-    idea: document.getElementById("scriptIdea").value.trim(),
-    platform: document.getElementById("scriptPlatform").value,
-    language: document.getElementById("scriptLanguage").value,
-    duration_seconds: Number(document.getElementById("scriptDuration").value),
-    tone: document.getElementById("scriptTone").value
-  }, "scriptResult", "scriptSubmit");
-});
+async function checkPayment(){if(!state.orderId)return;try{const r=await api("/api/v1/payments/orders/"+state.orderId);if(r.status==="paid"){$("paymentStatus").textContent="Payment confirmed. Your subscription is active.";clearInterval(state.paymentTimer);await enterApp();}else if(r.status==="expired"){$("paymentStatus").textContent="Payment request expired. Create a new order.";clearInterval(state.paymentTimer);}}catch(e){$("paymentStatus").textContent=e.message;}}
+$("closePayment").onclick=()=>{paymentLayer.classList.add("hidden");if(state.paymentTimer)clearInterval(state.paymentTimer);};$("copyAddress").onclick=async()=>{await navigator.clipboard.writeText($("paymentAddress").value);$("copyAddress").textContent="Copied";};
+$("logoutButton").onclick=()=>{localStorage.removeItem("nexus_access_token");app.classList.add("hidden");landing.classList.remove("hidden");toast("Signed out.");};
+async function restorePending(){if(!localStorage.getItem("nexus_access_token"))return;try{const o=await api("/api/v1/payments/current-order");state.orderId=o.order_id;$("paymentPlan").textContent=o.plan_name;$("paymentAmount").textContent=o.amount_usdt+" USDT";$("paymentAddress").value=o.receiver_address;$("paymentExpiry").textContent="Expires "+new Date(o.expires_at).toLocaleString();$("paymentStatus").textContent="Waiting for your USDT transfer…";paymentLayer.classList.remove("hidden");state.paymentTimer=setInterval(checkPayment,12000);}catch(e){}}
+async function boot(){const contact=await fetch("/api/v1/config").then(r=>r.ok?r.json():null).catch(()=>null);if(contact?.contact_email){$("contactEmail").href="mailto:"+contact.contact_email;$("contactEmail").textContent=contact.contact_email;}if(localStorage.getItem("nexus_access_token")){await enterApp();await restorePending();}}
+boot();
