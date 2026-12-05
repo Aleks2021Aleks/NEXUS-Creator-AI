@@ -63,7 +63,7 @@ function pageCard(kicker,title,description,body){return '<section class="panel">
 function renderPage(page){
  const p=state.profile||{};
  const u=state.usage||{};
- const planLabel=({weekly:"STARTER",creator:"CREATOR",pro:"PRO",studio:"STUDIO",yearly:"LEGACY YEARLY"})[u.plan]||(u.plan||"trial").toUpperCase();
+ const planLabel=({weekly:"STARTER",creator:"CREATOR",pro:"PRO",studio:"STUDIO",monthly:"LEGACY MONTHLY",yearly:"LEGACY YEARLY"})[u.plan]||(u.plan||"trial").toUpperCase();
  const usageLabel=u.period_end?"AI IMAGES THIS PERIOD":"GENERATIONS TODAY";
  const usageValue=u.period_end?((u.used?.images??0)+" / "+(u.quotas?.images??0)):((u.used_today??0)+" / "+(u.daily_limit??0));
  if(page==="overview"){
