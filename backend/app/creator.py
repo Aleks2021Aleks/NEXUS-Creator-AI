@@ -75,7 +75,20 @@ def _generate(instructions: str, prompt: str) -> str:
     except httpx.HTTPStatusError as exc:
         detail = "AI provider rejected the request. Check the configured API key and billing."
         if exc.response.status_code == 429:
-            detail = "AI provider rate limit or balance limit reached. Please try again later."
+            provider_code = ""
+            provider_type = ""
+            try:
+                error_data = exc.response.json().get("error", {})
+                provider_code = str(error_data.get("code") or "").lower()
+                provider_type = str(error_data.get("type") or "").lower()
+            except (ValueError, AttributeError):
+                pass
+            if provider_code in {"insufficient_quota", "billing_hard_limit_reached"} or provider_type == "insufficient_quota":
+                detail = "OpenAI API balance or monthly spending limit reached. Add API billing/credits or raise the project spending limit in the OpenAI Platform."
+            elif provider_code in {"rate_limit_exceeded", "requests"} or provider_type == "rate_limit_exceeded":
+                detail = "OpenAI API rate limit reached. Wait briefly and retry; if it persists, review your model/project rate limits."
+            else:
+                detail = "OpenAI returned HTTP 429. This is separate from your NEXUS 0/500 daily allowance; check API billing and rate limits in the OpenAI Platform."
         raise HTTPException(status_code=502, detail=detail) from exc
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="AI generation service is temporarily unavailable.") from exc
@@ -94,7 +107,7 @@ def _generate(instructions: str, prompt: str) -> str:
     return result
 
 
-def _reserve_usage(db: Session, user: User, action: str, limit: int) -> None:
+def _check_usage_limit(db: Session, user: User, limit: int) -> None:
     now = datetime.now(timezone.utc)
     day_start = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
     count = db.scalar(
@@ -105,7 +118,10 @@ def _reserve_usage(db: Session, user: User, action: str, limit: int) -> None:
     ) or 0
     if count >= limit:
         raise HTTPException(status_code=429, detail=f"Daily AI generation limit reached ({limit} per day).")
-    db.add(UsageEvent(user_id=user.id, action=action, created_at=now))
+
+
+def _record_usage(db: Session, user: User, action: str) -> None:
+    db.add(UsageEvent(user_id=user.id, action=action, created_at=datetime.now(timezone.utc)))
     db.commit()
 
 
@@ -140,11 +156,12 @@ def generate_ideas(
     )
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="AI generation is not configured yet. Please try again later.")
-    _reserve_usage(db, user, "ideas", limit)
+    _check_usage_limit(db, user, limit)
     result = _generate(
         "You are NEXUS Creator AI, an expert short-form content strategist. Be specific, original, practical, and concise. Avoid guarantees of virality.",
         prompt,
     )
+    _record_usage(db, user, "ideas")
     return {"result": result, "platform": data.platform, "language": data.language, "plan": plan}
 
 
@@ -164,11 +181,12 @@ def generate_script(
     )
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="AI generation is not configured yet. Please try again later.")
-    _reserve_usage(db, user, "script", limit)
+    _check_usage_limit(db, user, limit)
     result = _generate(
         "You are NEXUS Creator AI, a senior short-form video scriptwriter and video editor. Produce clear, shootable instructions and natural spoken language.",
         prompt,
     )
+    _record_usage(db, user, "script")
     return {"result": result, "platform": data.platform, "duration_seconds": data.duration_seconds, "plan": plan}
 
 
@@ -193,7 +211,7 @@ def generate_image(data: ImageRequest, user: User = Depends(current_user), db: S
     plan, limit = _access_and_limit(user)
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="Image generation is not configured. Add an OpenAI API key.")
-    _reserve_usage(db, user, "image", limit)
+    _check_usage_limit(db, user, limit)
     try:
         response = httpx.post(
             "https://api.openai.com/v1/images/generations",
@@ -206,6 +224,7 @@ def generate_image(data: ImageRequest, user: User = Depends(current_user), db: S
         encoded = payload["data"][0].get("b64_json")
         if not encoded:
             raise ValueError("No image returned")
+        _record_usage(db, user, "image")
         return {"image_data_url": "data:image/png;base64," + encoded, "plan": plan}
     except httpx.HTTPStatusError as exc:
         detail = "Image provider rejected the request. Check OpenAI API access and billing."
@@ -221,7 +240,7 @@ def generate_voice(data: VoiceRequest, user: User = Depends(current_user), db: S
     plan, limit = _access_and_limit(user)
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="Voice generation is not configured. Add an OpenAI API key.")
-    _reserve_usage(db, user, "voice", limit)
+    _check_usage_limit(db, user, limit)
     try:
         response = httpx.post(
             "https://api.openai.com/v1/audio/speech",
@@ -230,6 +249,7 @@ def generate_voice(data: VoiceRequest, user: User = Depends(current_user), db: S
             timeout=120.0,
         )
         response.raise_for_status()
+        _record_usage(db, user, "voice")
         return {"audio_base64": base64.b64encode(response.content).decode("ascii"), "mime_type": "audio/mpeg", "plan": plan}
     except httpx.HTTPStatusError as exc:
         raise HTTPException(status_code=502, detail="Voice provider rejected the request. Check OpenAI API access and billing.") from exc
