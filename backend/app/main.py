@@ -34,6 +34,7 @@ def migrate_user_columns(db_engine: Engine) -> None:
         "verification_expires_at": "TIMESTAMP",
         "subscription_plan": "VARCHAR(16)",
         "subscription_expires_at": "TIMESTAMP",
+        "subscription_period_start": "TIMESTAMP",
         "display_name": "VARCHAR(80)",
         "preferred_language": "VARCHAR(16) NOT NULL DEFAULT 'English'",
         "timezone_name": "VARCHAR(64) NOT NULL DEFAULT 'Europe/Kyiv'",
