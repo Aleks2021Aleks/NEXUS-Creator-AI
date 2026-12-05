@@ -54,7 +54,7 @@ function openAuth(plan = null) {
   setAuthMode("register");
   if (localStorage.getItem("nexus_access_token")) {
     if (plan) createPaymentOrder(plan);
-    else closeModal(authModal);
+    else openWorkspace();
     return;
   }
   openModal(authModal);
@@ -99,7 +99,7 @@ authForm.addEventListener("submit", async event => {
       localStorage.setItem("nexus_access_token", result.access_token);
       closeModal(authModal);
       if (pendingPlan) createPaymentOrder(pendingPlan);
-      else authMessage.textContent = "";
+      else openWorkspace();
     }
   } catch (error) {
     authMessage.textContent = error.message;
@@ -195,3 +195,86 @@ async function restorePendingCheckout() {
   }
 }
 restorePendingCheckout();
+
+
+const workspaceModal = document.getElementById("workspaceModal");
+document.getElementById("headerAccount").addEventListener("click", () => {
+  if (localStorage.getItem("nexus_access_token")) openWorkspace();
+  else openAuth();
+});
+
+async function openWorkspace() {
+  closeModal(authModal);
+  openModal(workspaceModal);
+  document.getElementById("workspaceAccount").textContent = "Loading account status…";
+  try {
+    const [profile, usage] = await Promise.all([
+      apiRequest("/api/v1/auth/me"),
+      apiRequest("/api/v1/creator/usage")
+    ]);
+    document.getElementById("workspaceAccount").textContent =
+      `${profile.email} · ${profile.plan.toUpperCase()} · ${profile.access_active ? "Access active" : "Access expired"}`;
+    document.getElementById("usageCounter").textContent =
+      `AI generations today: ${usage.used_today}/${usage.daily_limit}`;
+    if (!profile.access_active) {
+      document.getElementById("ideasResult").textContent = "Your trial or subscription has ended. Choose a plan on the Pricing section to continue.";
+      document.getElementById("scriptResult").textContent = "Your trial or subscription has ended. Choose a plan on the Pricing section to continue.";
+    }
+  } catch (error) {
+    if (error.status === 401) {
+      localStorage.removeItem("nexus_access_token");
+      closeModal(workspaceModal);
+      openAuth();
+    } else {
+      document.getElementById("workspaceAccount").textContent = error.message;
+    }
+  }
+}
+
+document.getElementById("logoutButton").addEventListener("click", () => {
+  localStorage.removeItem("nexus_access_token");
+  closeModal(workspaceModal);
+  document.getElementById("headerAccount").innerHTML = "Sign in <span>↗</span>";
+});
+
+async function submitCreatorForm(formId, endpoint, payload, resultId, buttonId) {
+  const button = document.getElementById(buttonId);
+  const output = document.getElementById(resultId);
+  button.disabled = true;
+  button.textContent = "Generating…";
+  output.textContent = "NEXUS Creator AI is preparing your content…";
+  try {
+    const result = await apiRequest(endpoint, { method: "POST", body: JSON.stringify(payload) });
+    output.textContent = result.result;
+    const usage = await apiRequest("/api/v1/creator/usage");
+    document.getElementById("usageCounter").textContent =
+      `AI generations today: ${usage.used_today}/${usage.daily_limit}`;
+  } catch (error) {
+    output.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = buttonId === "ideasSubmit" ? "Generate 5 ideas →" : "Create video script →";
+  }
+}
+
+document.getElementById("ideasForm").addEventListener("submit", event => {
+  event.preventDefault();
+  submitCreatorForm("ideasForm", "/api/v1/creator/ideas", {
+    niche: document.getElementById("ideaNiche").value.trim(),
+    platform: document.getElementById("ideaPlatform").value,
+    language: document.getElementById("ideaLanguage").value,
+    audience: document.getElementById("ideaAudience").value.trim(),
+    country: document.getElementById("ideaCountry").value.trim()
+  }, "ideasResult", "ideasSubmit");
+});
+
+document.getElementById("scriptForm").addEventListener("submit", event => {
+  event.preventDefault();
+  submitCreatorForm("scriptForm", "/api/v1/creator/script", {
+    idea: document.getElementById("scriptIdea").value.trim(),
+    platform: document.getElementById("scriptPlatform").value,
+    language: document.getElementById("scriptLanguage").value,
+    duration_seconds: Number(document.getElementById("scriptDuration").value),
+    tone: document.getElementById("scriptTone").value
+  }, "scriptResult", "scriptSubmit");
+});
