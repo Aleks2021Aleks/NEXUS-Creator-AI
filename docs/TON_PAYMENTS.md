@@ -10,7 +10,7 @@
 - Each order gets a distinct exact amount using a tiny micro-USDT suffix. The buyer must send the exact six-decimal amount shown in checkout.
 - The order is checked against TON Center API v3 incoming Jetton transfers. Receiver, official Jetton master, amount, timestamp, aborted status, and transaction hash are validated.
 - A transaction hash can only be credited once. Subscription time is added to an existing active subscription rather than discarded.
-- Orders expire after 30 minutes. A transfer included on-chain before expiry can still be credited if the user returns to checkout later.
+- Orders accept payment for 30 minutes, then allow a 30-minute indexer grace window. A transfer included on-chain before expiry can still be credited during that grace period.
 
 ## Railway variables
 
@@ -29,4 +29,4 @@ Do not add wallet seed phrases or private keys to Railway or the application. Th
 - The exact amount matters. The last six decimal places identify the order.
 - The application does not custody or move funds. Payments go directly to the receiving wallet.
 - This implementation is an MVP. Before public launch, run end-to-end mainnet tests with a small amount, add monitoring/reconciliation, and review applicable tax, consumer, and crypto-payment requirements.
-- Payment status is verified when the authenticated checkout page polls the order endpoint. The browser must remain signed in and revisit the order status for the current implementation to credit the subscription.
+- A server-side reconciliation loop scans pending orders every 30 seconds, even if the buyer closes the browser. The checkout page also polls the order endpoint for immediate feedback.
