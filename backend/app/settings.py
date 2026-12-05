@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     owner_email: str = ""
     contact_email: str = ""
     trial_days: int = 3
+    weekly_price_usd: int = 6
     monthly_price_usd: int = 20
     yearly_price_usd: int = 199
     smtp_host: str = ""
