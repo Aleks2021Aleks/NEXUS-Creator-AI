@@ -14,7 +14,9 @@ class Settings(BaseSettings):
     trial_days: int = 3
     weekly_price_usd: int = 6
     monthly_price_usd: int = 20
-    yearly_price_usd: int = 199
+    pro_price_usd: int = 79
+    studio_price_usd: int = 149
+    yearly_price_usd: int = 199  # Legacy price; yearly sales are disabled.
     resend_api_key: str = ""
     resend_from_email: str = "NEXUS Creator AI <onboarding@resend.dev>"
     stripe_secret_key: str = ""
