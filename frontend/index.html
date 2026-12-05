@@ -22,7 +22,7 @@
           <div class="eyebrow"><span class="pulse"></span> YOUR AI SHORT-FORM CONTENT STUDIO</div>
           <h1>From a trend<br>to a <span>ready-to-post</span><br>video.</h1>
           <p class="hero-lead">Find your next winning topic, write the hook, create visuals and voiceover, then turn it into a polished TikTok or YouTube Short — all in one workflow.</p>
-          <div class="hero-actions"><a class="button button-primary" href="#pricing">Start your 3-day free trial <span>→</span></a><a class="text-link" href="#workflow">Explore the workflow ↓</a></div>
+          <div class="hero-actions"><button class="button button-primary" id="startTrial">Start your 3-day free trial <span>→</span></button><a class="text-link" href="#workflow">Explore the workflow ↓</a></div>
           <div class="proof"><div class="avatars"><i>✦</i><i>AI</i><i>▶</i></div><span>Research. Create. Publish. Repeat.</span></div>
         </div>
         <div class="hero-visual" aria-label="Illustration of the AI video creation workflow">
@@ -67,14 +67,40 @@
       <section class="pricing section" id="pricing">
         <div class="section-heading"><div class="eyebrow">SIMPLE, TRANSPARENT PRICING</div><h2>Start creating.<br><span>Scale when ready.</span></h2><p>Try the platform free for 3 days. Choose a plan when you're ready to continue.</p></div>
         <div class="price-grid">
-          <article class="price-card"><div class="plan-name">MONTHLY</div><div class="price">$20<span>/ month</span></div><p>Flexible access, billed monthly.</p><ul><li>AI content workflow</li><li>Trend and idea research</li><li>Video creation tools</li><li>Cancel anytime</li></ul><a class="button button-ghost full" href="#start">Choose monthly</a></article>
-          <article class="price-card price-featured"><div class="popular">BEST VALUE</div><div class="plan-name">YEARLY</div><div class="price">$199<span>/ year</span></div><div class="saving">Save $41 — regular price $240</div><p>One payment for a full year.</p><ul><li>Everything in Monthly</li><li>Lower effective monthly cost</li><li>12 months of access</li><li>Best for consistent creators</li></ul><a class="button button-primary full" href="#start">Choose yearly <span>→</span></a></article>
+          <article class="price-card"><div class="plan-name">MONTHLY</div><div class="price">$20<span>/ month</span></div><p>Flexible access, billed monthly.</p><ul><li>AI content workflow</li><li>Trend and idea research</li><li>Video creation tools</li><li>Cancel anytime</li></ul><button class="button button-ghost full" id="buyMonthly">Choose monthly</button></article>
+          <article class="price-card price-featured"><div class="popular">BEST VALUE</div><div class="plan-name">YEARLY</div><div class="price">$199<span>/ year</span></div><div class="saving">Save $41 — regular price $240</div><p>One payment for a full year.</p><ul><li>Everything in Monthly</li><li>Lower effective monthly cost</li><li>12 months of access</li><li>Best for consistent creators</li></ul><button class="button button-primary full" id="buyYearly">Choose yearly <span>→</span></button></article>
         </div>
         <div class="trial-note" id="start"><span>✦</span> New here? Your first 3 days are free. No subscription charge during the trial.</div>
       </section>
 
       <section class="final-cta"><div class="eyebrow">MAKE YOUR NEXT VIDEO YOUR BEST ONE</div><h2>Stop losing hours.<br><span>Start creating.</span></h2><a class="button button-primary" href="#pricing">Get started with NEXUS <span>→</span></a></section>
     </main>
+    <div class="modal-backdrop" id="authModal" aria-hidden="true">
+      <section class="app-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+        <button class="modal-close" data-close="authModal" aria-label="Close">×</button>
+        <div class="eyebrow">YOUR CREATOR WORKSPACE</div><h2 id="authTitle">Welcome to <span>NEXUS</span></h2>
+        <p class="modal-copy" id="authDescription">Create an account to start your 3-day free trial.</p>
+        <form id="authForm">
+          <label>Email address<input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+          <label>Password<input id="authPassword" type="password" minlength="12" autocomplete="current-password" required placeholder="At least 12 characters"></label>
+          <button class="button button-primary full" id="authSubmit" type="submit">Create account</button>
+        </form>
+        <p class="form-message" id="authMessage" role="status"></p>
+        <button class="switch-auth" id="switchAuth" type="button">Already have an account? Sign in</button>
+      </section>
+    </div>
+    <div class="modal-backdrop" id="paymentModal" aria-hidden="true">
+      <section class="app-modal payment-dialog" role="dialog" aria-modal="true" aria-labelledby="paymentTitle">
+        <button class="modal-close" data-close="paymentModal" aria-label="Close">×</button>
+        <div class="eyebrow">TON MAINNET · OFFICIAL USDT</div><h2 id="paymentTitle">Complete your <span>payment</span></h2>
+        <p class="modal-copy" id="paymentPlan"></p>
+        <div class="payment-amount"><small>SEND EXACTLY</small><strong id="paymentAmount">— USDT</strong></div>
+        <label>Recipient wallet<div class="copy-row"><input id="paymentAddress" readonly><button type="button" id="copyAddress">Copy</button></div></label>
+        <div class="payment-instructions"><b>In Tonkeeper</b><ol><li>Open Tonkeeper and choose USDT on TON.</li><li>Send the exact amount shown above.</li><li>Paste the recipient wallet address.</li><li>Return here. We will verify the blockchain transfer automatically.</li></ol></div>
+        <p class="form-message" id="paymentStatus" role="status">Waiting for your USDT transfer…</p>
+        <div class="payment-footer"><span id="paymentExpiry"></span><button class="button button-ghost full" data-close="paymentModal">Close</button></div>
+      </section>
+    </div>
     <footer><a class="brand" href="/"><span class="brand-mark">N</span><span>NEXUS <b>CREATOR AI</b></span></a><span>Built with AI. Powered by NEXUS.</span><span>© <span id="year"></span> NEXUS Creator AI</span></footer>
   </div>
   <script src="/assets/app.js"></script>
