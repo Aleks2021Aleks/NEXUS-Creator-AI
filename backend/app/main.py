@@ -7,7 +7,7 @@ from sqlalchemy.engine import Engine
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.auth import router as auth_router
-from backend.app.payments import router as payments_router
+from backend.app.payments import router as payments_router, payment_monitor_loop
 from backend.app.database import Base, engine
 from backend.app import models  # noqa: F401 - registers ORM models
 from backend.app.settings import settings
