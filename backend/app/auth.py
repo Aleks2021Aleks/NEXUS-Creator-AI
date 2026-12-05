@@ -1,6 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
+import smtplib
+from email.message import EmailMessage
+
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 from pydantic import BaseModel, EmailStr, Field
@@ -23,6 +28,33 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _send_verification_email(email: str, token: str) -> None:
+    if not all([settings.smtp_host, settings.smtp_username, settings.smtp_password, settings.smtp_from_email]):
+        raise HTTPException(status_code=503, detail="Email delivery is not configured yet. Please contact support.")
+    link = f"{settings.app_base_url.rstrip('/')}/verify-email?token={token}"
+    message = EmailMessage()
+    message["Subject"] = "Verify your NEXUS Creator AI email"
+    message["From"] = settings.smtp_from_email
+    message["To"] = email
+    message.set_content(f"Welcome to NEXUS Creator AI!\n\nConfirm your email using this link (valid for 30 minutes):\n{link}\n\nIf you did not create this account, ignore this message.")
+    try:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+            if settings.smtp_use_tls:
+                server.starttls()
+            server.login(settings.smtp_username, settings.smtp_password)
+            server.send_message(message)
+    except (OSError, smtplib.SMTPException) as exc:
+        raise HTTPException(status_code=502, detail="Could not send verification email. Try again later.") from exc
 
 
 def make_token(user: User) -> str:
@@ -49,18 +81,43 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="An account with this email already exists")
     now = datetime.now(timezone.utc)
+    raw_token = secrets.token_urlsafe(32)
     user = User(
         email=email,
         password_hash=password_hash.hash(data.password),
         email_verified=False,
+        verification_token_hash=_token_hash(raw_token),
+        verification_expires_at=now + timedelta(minutes=30),
         created_at=now,
         trial_ends_at=now + timedelta(days=settings.trial_days),
         subscription_status="trial",
     )
     db.add(user)
     db.commit()
-    db.refresh(user)
-    return {"message": "Account created. Email verification is required before paid features are enabled.", "user_id": user.id}
+    try:
+        _send_verification_email(email, raw_token)
+    except HTTPException:
+        db.delete(user)
+        db.commit()
+        raise
+    return {"message": "Account created. Check your email to verify your address.", "verification_required": True}
+
+
+@router.post("/verify-email")
+def verify_email(data: VerifyEmailRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.verification_token_hash == _token_hash(data.token)).first()
+    if not user or not user.verification_expires_at:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification link")
+    expires = user.verification_expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) >= expires:
+        raise HTTPException(status_code=400, detail="Verification link expired. Request a new one.")
+    user.email_verified = True
+    user.verification_token_hash = None
+    user.verification_expires_at = None
+    db.commit()
+    return {"message": "Email verified. You can now sign in."}
 
 
 @router.post("/login")
@@ -68,6 +125,8 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == data.email.lower().strip()).first()
     if not user or not password_hash.verify(data.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
+    if not user.email_verified:
+        raise HTTPException(status_code=403, detail="Verify your email before signing in")
     return {"access_token": make_token(user), "token_type": "bearer"}
 
 
