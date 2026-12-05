@@ -120,6 +120,7 @@ async function createPaymentOrder(plan) {
     document.getElementById("paymentAddress").value = order.receiver_address;
     document.getElementById("paymentExpiry").textContent =
       `Payment window ends: ${new Date(order.expires_at).toLocaleString()}`;
+    paymentStatus.classList.remove("success-message");
     paymentStatus.textContent = "Waiting for your USDT transfer…";
     openModal(paymentModal);
     if (paymentPoller) clearInterval(paymentPoller);
@@ -148,6 +149,10 @@ async function checkPaymentStatus() {
       if (paymentPoller) clearInterval(paymentPoller);
       paymentPoller = null;
       paymentStatus.textContent = "This payment request expired. Close this window and create a new order.";
+    } else if (result.status === "duplicate") {
+      if (paymentPoller) clearInterval(paymentPoller);
+      paymentPoller = null;
+      paymentStatus.textContent = "This transaction was already credited to another order. Contact support with your transaction hash.";
     }
   } catch (error) {
     paymentStatus.textContent = error.message;
