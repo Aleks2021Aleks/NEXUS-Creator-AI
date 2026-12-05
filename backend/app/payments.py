@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -31,6 +31,13 @@ TONCENTER_V3 = "https://toncenter.com/api/v3/jetton/transfers"
 
 class CreateOrderRequest(BaseModel):
     plan: str
+
+
+class RecordExpenseRequest(BaseModel):
+    category: str = Field(pattern="^(openai|video|railway|storage|other)$")
+    amount_usdt: Decimal = Field(gt=0, max_digits=12, decimal_places=6)
+    description: str = Field(min_length=3, max_length=255)
+    reference: str = Field(min_length=3, max_length=100)
 
 
 def _raw_address(value: str) -> str:
@@ -465,4 +472,44 @@ def finance_summary(user: User = Depends(current_user), db: Session = Depends(ge
             "description": item.description,
             "created_at": item.created_at.isoformat(),
         } for item in entries],
+    }
+
+
+@router.post("/finance-expenses", status_code=201)
+def record_finance_expense(
+    data: RecordExpenseRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if not (settings.owner_email and user.email_verified and user.email.lower() == settings.owner_email.lower()):
+        raise HTTPException(status_code=403, detail="Owner access required")
+
+    source_key = f"manual-expense:{data.reference.strip()}"
+    existing = db.scalar(select(FinanceEntry.id).where(FinanceEntry.source_key == source_key))
+    if existing:
+        raise HTTPException(status_code=409, detail="This expense reference has already been recorded")
+
+    amount_micro = int((data.amount_usdt * Decimal(10 ** USDT_DECIMALS)).quantize(Decimal("1")))
+    if amount_micro <= 0:
+        raise HTTPException(status_code=422, detail="Expense amount is too small")
+
+    entry_type = "actual_ai_cost" if data.category in {"openai", "video"} else "actual_infrastructure_cost"
+    entry = FinanceEntry(
+        source_key=source_key,
+        entry_type=entry_type,
+        account="operating",
+        amount_micro=amount_micro,
+        basis="actual",
+        description=f"{data.category.upper()}: {data.description.strip()}",
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return {
+        "id": entry.id,
+        "amount_usdt": _micros_to_usdt(entry.amount_micro),
+        "entry_type": entry.entry_type,
+        "description": entry.description,
+        "reference": data.reference.strip(),
     }
