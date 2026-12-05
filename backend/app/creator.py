@@ -1,5 +1,6 @@
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 import base64
+import uuid
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.auth import current_user
 from backend.app.database import get_db
-from backend.app.models import CreatorProject, UsageEvent, User
+from backend.app.models import CreatorProject, FinanceEntry, UsageEvent, User
 from backend.app.settings import settings
 
 router = APIRouter(prefix="/api/v1/creator", tags=["creator workspace"])
@@ -32,24 +33,59 @@ class ScriptRequest(BaseModel):
     tone: str = Field(default="energetic and clear", min_length=1, max_length=80)
 
 
+PLAN_QUOTAS = {
+    "weekly": {"images": 10, "voice": 1, "ideas": 10, "script": 5, "video": 0, "period_days": 7},
+    "creator": {"images": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
+    "monthly": {"images": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
+    "pro": {"images": 20, "voice": 2, "ideas": 20, "script": 10, "video": 5, "period_days": 30},
+    "studio": {"images": 20, "voice": 2, "ideas": 20, "script": 10, "video": 10, "period_days": 30},
+}
+
+# Budget estimates only; reconcile these against provider usage and invoices.
+ESTIMATED_COST_MICRO_USD = {
+    "image": 100_000,   # $0.10 per image
+    "voice": 300_000,   # $0.30 per voiceover
+    "ideas": 5_000,     # $0.005 per request
+    "script": 15_000,   # $0.015 per request
+}
+
+
+def _is_owner(user: User) -> bool:
+    return bool(settings.owner_email and user.email_verified and user.email.lower() == settings.owner_email.lower())
+
+
 def _access_and_limit(user: User) -> tuple[str, int]:
     now = datetime.now(timezone.utc)
-    owner = bool(settings.owner_email and user.email_verified and user.email.lower() == settings.owner_email.lower())
     trial_end = user.trial_ends_at
     if trial_end.tzinfo is None:
         trial_end = trial_end.replace(tzinfo=timezone.utc)
     subscription_end = user.subscription_expires_at
     if subscription_end and subscription_end.tzinfo is None:
         subscription_end = subscription_end.replace(tzinfo=timezone.utc)
-    trial_active = now < trial_end
-    paid_active = bool(subscription_end and now < subscription_end and user.subscription_status == "active")
-    if owner:
+    if _is_owner(user):
         return "owner", 500
-    if paid_active:
-        return "subscriber", 100
-    if trial_active:
+    if subscription_end and now < subscription_end and user.subscription_status == "active":
+        return user.subscription_plan or "creator", 100
+    if now < trial_end:
         return "trial", 10
     raise HTTPException(status_code=402, detail="Your free trial has ended. Choose a subscription to continue.")
+
+
+def _period_window(user: User, plan: str, now: datetime) -> tuple[datetime, datetime]:
+    days = PLAN_QUOTAS[plan]["period_days"]
+    anchor = user.subscription_period_start
+    if anchor and anchor.tzinfo is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    if not anchor:
+        expiry = user.subscription_expires_at
+        if expiry and expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        anchor = expiry - timedelta(days=days) if expiry else now
+    if anchor > now:
+        return anchor, anchor + timedelta(days=days)
+    index = int((now - anchor).total_seconds() // (days * 86400))
+    start = anchor + timedelta(days=index * days)
+    return start, start + timedelta(days=days)
 
 
 def _generate(instructions: str, prompt: str) -> str:
@@ -107,36 +143,87 @@ def _generate(instructions: str, prompt: str) -> str:
     return result
 
 
-def _check_usage_limit(db: Session, user: User, limit: int) -> None:
+def _count_action(db: Session, user: User, action: str, start: datetime, end: datetime | None = None) -> int:
+    query = select(func.count(UsageEvent.id)).where(
+        UsageEvent.user_id == user.id,
+        UsageEvent.action == action,
+        UsageEvent.created_at >= start,
+    )
+    if end:
+        query = query.where(UsageEvent.created_at < end)
+    return int(db.scalar(query) or 0)
+
+
+def _check_usage_limit(db: Session, user: User, limit: int, action: str) -> None:
     now = datetime.now(timezone.utc)
+    plan, daily_limit = _access_and_limit(user)
+    if plan == "owner":
+        return
+    if plan in PLAN_QUOTAS:
+        quota = PLAN_QUOTAS[plan].get(action, 0)
+        if quota <= 0:
+            raise HTTPException(status_code=403, detail="This feature is not included in your subscription.")
+        start, end = _period_window(user, plan, now)
+        if _count_action(db, user, action, start, end) >= quota:
+            raise HTTPException(status_code=429, detail=f"{action.title()} quota reached ({quota} per subscription period).")
+        return
     day_start = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
-    count = db.scalar(
-        select(func.count(UsageEvent.id)).where(
-            UsageEvent.user_id == user.id,
-            UsageEvent.created_at >= day_start,
-        )
-    ) or 0
-    if count >= limit:
-        raise HTTPException(status_code=429, detail=f"Daily AI generation limit reached ({limit} per day).")
+    count = db.scalar(select(func.count(UsageEvent.id)).where(
+        UsageEvent.user_id == user.id, UsageEvent.created_at >= day_start
+    )) or 0
+    if count >= daily_limit:
+        raise HTTPException(status_code=429, detail=f"Daily AI generation limit reached ({daily_limit} per day).")
 
 
 def _record_usage(db: Session, user: User, action: str) -> None:
-    db.add(UsageEvent(user_id=user.id, action=action, created_at=datetime.now(timezone.utc)))
+    now = datetime.now(timezone.utc)
+    db.add(UsageEvent(user_id=user.id, action=action, created_at=now))
+    estimate = ESTIMATED_COST_MICRO_USD.get(action, 0)
+    if estimate:
+        db.add(FinanceEntry(
+            user_id=user.id,
+            source_key=f"usage:{user.id}:{uuid.uuid4()}",
+            entry_type="estimated_ai_cost",
+            account="operating",
+            amount_micro=estimate,
+            basis="estimated",
+            description=f"Estimated provider cost for {action}",
+            created_at=now,
+        ))
     db.commit()
 
 
 @router.get("/usage")
 def usage(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    plan, limit = _access_and_limit(user)
+    plan, daily_limit = _access_and_limit(user)
     now = datetime.now(timezone.utc)
+    if plan == "owner":
+        quotas = {"ideas": 500, "script": 500, "images": 500, "voice": 500, "video": 0}
+        start = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
+        end = start + timedelta(days=1)
+        used = {key: _count_action(db, user, key, start, end) for key in ("ideas", "script", "images", "voice")}
+        return {"plan": plan, "is_owner": True, "used_today": sum(used.values()), "daily_limit": daily_limit,
+                "remaining_today": max(0, daily_limit - sum(used.values())), "period_start": start.isoformat(),
+                "period_end": end.isoformat(), "quotas": quotas, "used": used,
+                "remaining": {key: max(0, quotas[key] - used.get(key, 0)) for key in quotas}}
+    if plan in PLAN_QUOTAS:
+        start, end = _period_window(user, plan, now)
+        plan_quota = PLAN_QUOTAS[plan]
+        used = {key: _count_action(db, user, key, start, end) for key in ("ideas", "script", "images", "voice", "video")}
+        quotas = {key: plan_quota[key] for key in ("ideas", "script", "images", "voice", "video")}
+        return {"plan": "creator" if plan == "monthly" else plan, "is_owner": False,
+                "period_start": start.isoformat(), "period_end": end.isoformat(),
+                "quotas": quotas, "used": used,
+                "remaining": {key: max(0, quotas[key] - used[key]) for key in quotas},
+                "used_today": 0, "daily_limit": 0, "remaining_today": 0}
     day_start = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
-    count = db.scalar(
-        select(func.count(UsageEvent.id)).where(
-            UsageEvent.user_id == user.id,
-            UsageEvent.created_at >= day_start,
-        )
-    ) or 0
-    return {"plan": plan, "used_today": count, "daily_limit": limit, "remaining_today": max(0, limit - count)}
+    count = db.scalar(select(func.count(UsageEvent.id)).where(
+        UsageEvent.user_id == user.id, UsageEvent.created_at >= day_start
+    )) or 0
+    return {"plan": plan, "is_owner": False, "used_today": count, "daily_limit": daily_limit,
+            "remaining_today": max(0, daily_limit - count),
+            "quotas": {"ideas": daily_limit, "script": daily_limit, "images": daily_limit, "voice": daily_limit, "video": 0},
+            "used": {}, "remaining": {}}
 
 
 @router.post("/ideas")
@@ -156,7 +243,7 @@ def generate_ideas(
     )
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="AI generation is not configured yet. Please try again later.")
-    _check_usage_limit(db, user, limit)
+    _check_usage_limit(db, user, limit, "ideas")
     result = _generate(
         "You are NEXUS Creator AI, an expert short-form content strategist. Be specific, original, practical, and concise. Avoid guarantees of virality.",
         prompt,
@@ -181,7 +268,7 @@ def generate_script(
     )
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="AI generation is not configured yet. Please try again later.")
-    _check_usage_limit(db, user, limit)
+    _check_usage_limit(db, user, limit, "script")
     result = _generate(
         "You are NEXUS Creator AI, a senior short-form video scriptwriter and video editor. Produce clear, shootable instructions and natural spoken language.",
         prompt,
@@ -344,7 +431,7 @@ def generate_image(data: ImageRequest, user: User = Depends(current_user), db: S
     plan, limit = _access_and_limit(user)
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="Image generation is not configured. Add an OpenAI API key.")
-    _check_usage_limit(db, user, limit)
+    _check_usage_limit(db, user, limit, "images")
     try:
         response = httpx.post(
             "https://api.openai.com/v1/images/generations",
@@ -373,7 +460,7 @@ def generate_voice(data: VoiceRequest, user: User = Depends(current_user), db: S
     plan, limit = _access_and_limit(user)
     if not settings.openai_api_key:
         raise HTTPException(status_code=503, detail="Voice generation is not configured. Add an OpenAI API key.")
-    _check_usage_limit(db, user, limit)
+    _check_usage_limit(db, user, limit, "voice")
     audio_wav = _generate_realtime_voice(data.text, data.voice, data.style)
     _record_usage(db, user, "voice")
     return {
