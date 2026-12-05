@@ -15,12 +15,8 @@ class Settings(BaseSettings):
     weekly_price_usd: int = 6
     monthly_price_usd: int = 20
     yearly_price_usd: int = 199
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
-    smtp_from_email: str = ""
-    smtp_use_tls: bool = True
+    resend_api_key: str = ""
+    resend_from_email: str = "NEXUS Creator AI <onboarding@resend.dev>"
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     ton_receiver_address: str = "UQDSZ-PzGJ5aMUNJJ0QzS7Uyj4JbA-B1MlKJhiULGRCL9g2-"
