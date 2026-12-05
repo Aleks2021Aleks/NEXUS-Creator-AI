@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
+    ton_receiver_address: str = ""
+    toncenter_api_key: str = ""
+    ton_payment_network: str = "mainnet"
     openai_api_key: str = ""
     image_provider_api_key: str = ""
     tts_provider_api_key: str = ""
