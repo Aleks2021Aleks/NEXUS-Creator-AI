@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, BigInteger
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.database import Base
@@ -35,7 +35,7 @@ class PaymentOrder(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     plan: Mapped[str] = mapped_column(String(16), nullable=False)
-    amount_micro: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount_micro: Mapped[int] = mapped_column(BigInteger, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
     transaction_hash: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
