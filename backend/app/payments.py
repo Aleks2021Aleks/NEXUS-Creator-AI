@@ -74,31 +74,31 @@ def _api_headers() -> dict[str, str]:
     return headers
 
 
-def _scan_for_payment(order: PaymentOrder) -> dict | None:
+def _fetch_incoming_transfers(start_utime: int) -> list[dict]:
     if not settings.ton_receiver_address:
-        raise HTTPException(status_code=503, detail="Crypto payments are not configured")
+        return []
+    params = {
+        "owner_address": settings.ton_receiver_address,
+        "jetton_master": USDT_TON_MASTER,
+        "direction": "in",
+        "start_utime": max(0, start_utime - 60),
+        "limit": 1000,
+        "sort": "desc",
+    }
+    response = httpx.get(TONCENTER_V3, params=params, headers=_api_headers(), timeout=15.0)
+    response.raise_for_status()
+    return response.json().get("jetton_transfers", [])
+
+
+def _find_matching_transfer(order: PaymentOrder, transfers: list[dict]) -> dict | None:
     try:
         receiver_raw = _raw_address(settings.ton_receiver_address)
         master_raw = _raw_address(USDT_TON_MASTER)
     except (ValueError, binascii.Error) as exc:
         raise HTTPException(status_code=500, detail="TON payment address configuration is invalid") from exc
 
-    params = {
-        "owner_address": settings.ton_receiver_address,
-        "jetton_master": USDT_TON_MASTER,
-        "direction": "in",
-        "start_utime": int(order.created_at.replace(tzinfo=timezone.utc).timestamp()) - 60,
-        "limit": 100,
-        "sort": "desc",
-    }
-    try:
-        response = httpx.get(TONCENTER_V3, params=params, headers=_api_headers(), timeout=12.0)
-        response.raise_for_status()
-        payload = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail="Could not verify TON blockchain payment right now") from exc
-
-    for transfer in payload.get("jetton_transfers", []):
+    order_created = int(order.created_at.replace(tzinfo=timezone.utc).timestamp())
+    for transfer in transfers:
         if transfer.get("transaction_aborted") is True:
             continue
         try:
@@ -111,9 +111,7 @@ def _scan_for_payment(order: PaymentOrder) -> dict | None:
             continue
         if destination_raw != receiver_raw or token_raw != master_raw:
             continue
-        if amount != order.amount_micro or not tx_hash:
-            continue
-        if tx_time < int(order.created_at.replace(tzinfo=timezone.utc).timestamp()):
+        if amount != order.amount_micro or not tx_hash or tx_time < order_created:
             continue
         return {
             "transaction_hash": tx_hash,
@@ -121,6 +119,60 @@ def _scan_for_payment(order: PaymentOrder) -> dict | None:
             "transaction_now": tx_time,
         }
     return None
+
+
+def _scan_for_payment(order: PaymentOrder) -> dict | None:
+    if not settings.ton_receiver_address:
+        raise HTTPException(status_code=503, detail="Crypto payments are not configured")
+    try:
+        start_utime = int(order.created_at.replace(tzinfo=timezone.utc).timestamp())
+        return _find_matching_transfer(order, _fetch_incoming_transfers(start_utime))
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Could not verify TON blockchain payment right now") from exc
+
+
+def _process_pending_payments() -> None:
+    from backend.app.database import SessionLocal
+
+    with SessionLocal() as db:
+        pending = list(db.scalars(
+            select(PaymentOrder).where(PaymentOrder.status == "pending").order_by(PaymentOrder.created_at.asc()).limit(500)
+        ))
+        if not pending or not settings.ton_receiver_address:
+            return
+        oldest = min(int(item.created_at.replace(tzinfo=timezone.utc).timestamp()) for item in pending)
+        try:
+            transfers = _fetch_incoming_transfers(oldest)
+        except (httpx.HTTPError, ValueError):
+            return
+        for order in pending:
+            match = _find_matching_transfer(order, transfers)
+            if not match:
+                if datetime.now(timezone.utc) > (order.expires_at.replace(tzinfo=timezone.utc) if order.expires_at.tzinfo is None else order.expires_at):
+                    order.status = "expired"
+                continue
+            expires = order.expires_at
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if match["transaction_now"] <= int(expires.timestamp()):
+                try:
+                    _activate_order(db, order, match)
+                except HTTPException:
+                    db.rollback()
+        db.commit()
+
+
+async def payment_monitor_loop() -> None:
+    import asyncio
+    import logging
+
+    logger = logging.getLogger("nexus.payments")
+    while True:
+        try:
+            await asyncio.to_thread(_process_pending_payments)
+        except Exception:
+            logger.exception("Background TON payment scan failed")
+        await asyncio.sleep(30)
 
 
 def _activate_order(db: Session, order: PaymentOrder, transfer: dict) -> None:
