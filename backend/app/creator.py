@@ -283,7 +283,7 @@ class ImageRequest(BaseModel):
 
 
 class VoiceRequest(BaseModel):
-    text: str = Field(min_length=5, max_length=4000)
+    text: str = Field(min_length=5, max_length=1200)
     voice: str = Field(default="marin", pattern="^(alloy|ash|ballad|coral|echo|sage|shimmer|verse|marin|cedar)$")
     style: str = Field(default="Natural", pattern="^(Natural|Warm|Confident|Expressive)$")
 
