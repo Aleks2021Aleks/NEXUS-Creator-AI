@@ -45,4 +45,10 @@ def public_config():
         "monthly_price_usd": settings.monthly_price_usd,
         "yearly_price_usd": settings.yearly_price_usd,
         "currency": "USD",
+        "crypto_payment": {
+            "network": settings.ton_payment_network,
+            "currency": "USDT",
+            "wallet_address": settings.ton_receiver_address,
+            "enabled": bool(settings.ton_receiver_address),
+        },
     }
