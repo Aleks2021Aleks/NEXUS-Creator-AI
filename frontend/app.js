@@ -164,3 +164,34 @@ document.getElementById("copyAddress").addEventListener("click", async () => {
     document.getElementById("copyAddress").textContent = "Copied";
   }
 });
+
+
+async function restorePendingCheckout() {
+  if (!localStorage.getItem("nexus_access_token")) return;
+  try {
+    const order = await apiRequest("/api/v1/payments/current-order");
+    activeOrderId = order.order_id;
+    document.getElementById("paymentPlan").textContent = `${order.plan_name} subscription`;
+    document.getElementById("paymentAmount").textContent = `${order.amount_usdt} USDT`;
+    document.getElementById("paymentAddress").value = order.receiver_address;
+    document.getElementById("paymentExpiry").textContent = `Payment window ends: ${new Date(order.expires_at).toLocaleString()}`;
+    paymentStatus.classList.remove("success-message");
+    paymentStatus.textContent = order.status === "paid"
+      ? "Payment confirmed! Your NEXUS Creator AI subscription is active."
+      : order.status === "expired"
+        ? "This payment request expired."
+        : "Waiting for your USDT transfer…";
+    openModal(paymentModal);
+    if (order.status === "pending") {
+      if (paymentPoller) clearInterval(paymentPoller);
+      paymentPoller = setInterval(checkPaymentStatus, 12000);
+    } else if (paymentPoller) {
+      clearInterval(paymentPoller);
+      paymentPoller = null;
+    }
+  } catch (error) {
+    // No open order is normal; expired sessions are handled at next sign-in.
+    if (error.status === 401) localStorage.removeItem("nexus_access_token");
+  }
+}
+restorePendingCheckout();
