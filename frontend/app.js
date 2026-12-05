@@ -208,14 +208,17 @@ async function openWorkspace() {
   openModal(workspaceModal);
   document.getElementById("workspaceAccount").textContent = "Loading account status…";
   try {
-    const [profile, usage] = await Promise.all([
-      apiRequest("/api/v1/auth/me"),
-      apiRequest("/api/v1/creator/usage")
-    ]);
+    const profile = await apiRequest("/api/v1/auth/me");
+    document.getElementById("headerAccount").innerHTML = "My workspace <span>↗</span>";
     document.getElementById("workspaceAccount").textContent =
       `${profile.email} · ${profile.plan.toUpperCase()} · ${profile.access_active ? "Access active" : "Access expired"}`;
-    document.getElementById("usageCounter").textContent =
-      `AI generations today: ${usage.used_today}/${usage.daily_limit}`;
+    try {
+      const usage = await apiRequest("/api/v1/creator/usage");
+      document.getElementById("usageCounter").textContent =
+        `AI generations today: ${usage.used_today}/${usage.daily_limit}`;
+    } catch (usageError) {
+      document.getElementById("usageCounter").textContent = "Subscription required for AI tools";
+    }
     if (!profile.access_active) {
       document.getElementById("ideasResult").textContent = "Your trial or subscription has ended. Choose a plan on the Pricing section to continue.";
       document.getElementById("scriptResult").textContent = "Your trial or subscription has ended. Choose a plan on the Pricing section to continue.";
