@@ -39,6 +39,7 @@ PLAN_QUOTAS = {
     "monthly": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 1, "period_days": 30},
     "pro": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 5, "period_days": 30},
     "studio": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 10, "period_days": 30},
+    "yearly": {"image": 20, "voice": 2, "ideas": 20, "script": 10, "video": 0, "period_days": 30},
 }
 
 # Budget estimates only; reconcile these against provider usage and invoices.
