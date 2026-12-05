@@ -152,12 +152,21 @@ def me(user: User = Depends(current_user)):
     if trial_end.tzinfo is None:
         trial_end = trial_end.replace(tzinfo=timezone.utc)
     trial_active = now < trial_end
+    subscription_end = user.subscription_expires_at
+    if subscription_end and subscription_end.tzinfo is None:
+        subscription_end = subscription_end.replace(tzinfo=timezone.utc)
+    subscription_active = bool(subscription_end and now < subscription_end and user.subscription_status == "active")
+    access_active = owner or trial_active or subscription_active
     return {
         "id": user.id,
         "email": user.email,
         "email_verified": user.email_verified,
         "is_owner": owner,
-        "plan": "owner" if owner else ("trial" if trial_active else user.subscription_status),
+        "plan": "owner" if owner else (user.subscription_plan if subscription_active else ("trial" if trial_active else "inactive")),
         "trial_ends_at": trial_end.isoformat(),
         "trial_active": trial_active or owner,
+        "subscription_status": user.subscription_status,
+        "subscription_expires_at": subscription_end.isoformat() if subscription_end else None,
+        "subscription_active": subscription_active,
+        "access_active": access_active,
     }
