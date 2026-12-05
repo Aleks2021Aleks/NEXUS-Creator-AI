@@ -14,7 +14,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.models import User
+from backend.app.models import User, PaymentOrder, UsageEvent, CreatorProject
 from backend.app.settings import settings
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
@@ -44,6 +44,11 @@ class ProfileUpdateRequest(BaseModel):
     display_name: str = Field(default="", max_length=80)
     preferred_language: str = Field(default="English", min_length=2, max_length=16)
     timezone_name: str = Field(default="Europe/Kyiv", min_length=2, max_length=64)
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+    confirmation: str = Field(min_length=6, max_length=16)
 
 
 def _token_hash(token: str) -> str:
@@ -240,3 +245,17 @@ def me(user: User = Depends(current_user)):
         "subscription_active": subscription_active,
         "access_active": access_active,
     }
+
+
+@router.delete("/account")
+def delete_account(data: DeleteAccountRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if data.confirmation != "DELETE":
+        raise HTTPException(status_code=400, detail='Type DELETE to confirm permanent account removal')
+    if not password_hash.verify(data.password, user.password_hash):
+        raise HTTPException(status_code=403, detail="Password is incorrect")
+    db.query(CreatorProject).filter(CreatorProject.user_id == user.id).delete(synchronize_session=False)
+    db.query(UsageEvent).filter(UsageEvent.user_id == user.id).delete(synchronize_session=False)
+    db.query(PaymentOrder).filter(PaymentOrder.user_id == user.id).delete(synchronize_session=False)
+    db.delete(user)
+    db.commit()
+    return {"message": "Account and associated data permanently deleted"}
