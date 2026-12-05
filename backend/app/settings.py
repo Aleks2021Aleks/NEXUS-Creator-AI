@@ -8,10 +8,17 @@ class Settings(BaseSettings):
     app_env: str = "development"
     secret_key: str = "development-only-change-me"
     database_url: str = "sqlite:///./nexus_creator.db"
+    app_base_url: str = "http://localhost:8000"
     owner_email: str = ""
     trial_days: int = 3
     monthly_price_usd: int = 20
     yearly_price_usd: int = 199
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_use_tls: bool = True
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     openai_api_key: str = ""
