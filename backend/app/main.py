@@ -4,16 +4,25 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.app.auth import router as auth_router
+from backend.app.database import Base, engine
+from backend.app import models  # noqa: F401 - registers ORM models
 from backend.app.settings import settings
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 FRONTEND_DIR = BASE_DIR / "frontend"
 
+if settings.app_env == "production" and settings.secret_key == "development-only-change-me":
+    raise RuntimeError("Set a strong SECRET_KEY in the production environment")
+
+Base.metadata.create_all(bind=engine)
+
 app = FastAPI(
     title=settings.app_name,
-    version="0.1.0",
+    version="0.2.0",
     description="AI-assisted short-form video creation platform.",
 )
+app.include_router(auth_router)
 
 if FRONTEND_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIR), name="assets")
@@ -26,8 +35,7 @@ def health_check():
 
 @app.get("/", include_in_schema=False)
 def home():
-    index_file = FRONTEND_DIR / "index.html"
-    return FileResponse(index_file)
+    return FileResponse(FRONTEND_DIR / "index.html")
 
 
 @app.get("/api/v1/config", tags=["system"])
