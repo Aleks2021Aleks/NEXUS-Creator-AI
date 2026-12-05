@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
-import smtplib
-from email.message import EmailMessage
+import json
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -40,22 +41,43 @@ def _token_hash(token: str) -> str:
 
 
 def _send_verification_email(email: str, token: str) -> None:
-    if not all([settings.smtp_host, settings.smtp_username, settings.smtp_password, settings.smtp_from_email]):
-        raise HTTPException(status_code=503, detail="Email delivery is not configured yet. Please contact support.")
-    link = f"{settings.app_base_url.rstrip('/')}/verify-email?token={token}"
-    message = EmailMessage()
-    message["Subject"] = "Verify your NEXUS Creator AI email"
-    message["From"] = settings.smtp_from_email
-    message["To"] = email
-    message.set_content(f"Welcome to NEXUS Creator AI!\n\nConfirm your email using this link (valid for 30 minutes):\n{link}\n\nIf you did not create this account, ignore this message.")
+    if not settings.resend_api_key or not settings.resend_from_email:
+        raise HTTPException(
+            status_code=503,
+            detail="Email delivery is not configured yet. Please contact support.",
+        )
+
+    link = f"{settings.app_base_url.rstrip('/')}/api/v1/auth/verify-email?token={token}"
+    payload = {
+        "from": settings.resend_from_email,
+        "to": [email],
+        "subject": "Verify your NEXUS Creator AI email",
+        "text": (
+            "Welcome to NEXUS Creator AI!\\n\\n"
+            "Confirm your email using this link (valid for 30 minutes):\\n"
+            f"{link}\\n\\n"
+            "If you did not create this account, ignore this message."
+        ),
+    }
+    request = Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {settings.resend_api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "NEXUS-Creator-AI/1.0",
+        },
+        method="POST",
+    )
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
-            if settings.smtp_use_tls:
-                server.starttls()
-            server.login(settings.smtp_username, settings.smtp_password)
-            server.send_message(message)
-    except (OSError, smtplib.SMTPException) as exc:
-        raise HTTPException(status_code=502, detail="Could not send verification email. Try again later.") from exc
+        with urlopen(request, timeout=15) as response:
+            if response.status not in (200, 201, 202):
+                raise HTTPException(status_code=502, detail="Email provider rejected the verification email.")
+    except HTTPError as exc:
+        # Do not expose provider response bodies, credentials, or recipient data to the client.
+        raise HTTPException(status_code=502, detail="Email provider rejected the verification email. Check Resend sender configuration.") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the email provider. Try again later.") from exc
 
 
 def make_token(user: User) -> str:
