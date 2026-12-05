@@ -16,6 +16,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(512))
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    verification_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verification_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     trial_ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     subscription_status: Mapped[str] = mapped_column(String(32), default="trial", nullable=False)
