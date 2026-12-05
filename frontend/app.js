@@ -69,7 +69,8 @@ function openAuth(plan = null) {
   openModal(authModal);
 }
 document.getElementById("startTrial").addEventListener("click", () => openAuth());
-document.getElementById("buyWeekly").addEventListener("click", () => openAuth("weekly"));\ndocument.getElementById("buyMonthly").addEventListener("click", () => openAuth("monthly"));
+document.getElementById("buyWeekly").addEventListener("click", () => openAuth("weekly"));
+document.getElementById("buyMonthly").addEventListener("click", () => openAuth("monthly"));
 document.getElementById("buyYearly").addEventListener("click", () => openAuth("yearly"));
 
 async function apiRequest(path, options = {}) {
